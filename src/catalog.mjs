@@ -1,0 +1,157 @@
+// What each service is, for buyers and for the catalogs that index x402 services: a description of
+// what the buyer gets, the parameters, and the shape of the answer. Used for the per-service
+// resources (`/call/<service>`), the bazaar discovery extension, `/openapi.json` and `/llms.txt`.
+// Pure: no network, no environment.
+
+const KASPA_ADDRESS = "kaspa:qpz2vgvlxhmyhmt22h538pjzmvvd52nuut80y5zulgpvyerlskvvwm7n4uk5a";
+
+// params: name → { description, example, required }
+export const SERVICE_INFO = {
+  ask: {
+    title: "Kaspa question answered",
+    description: "Ask a question about Kaspa (protocol, mining, KRC-20, covenants, tooling) and get a written answer drawn from Kaspa documentation and source material.",
+    tags: ["kaspa", "question-answering", "research"],
+    params: { q: { description: "The question, in plain language", example: "How does Kaspa's GHOSTDAG order blocks?", required: true } },
+    result: "The answer as text, with the material it was drawn from where available",
+  },
+  research: {
+    title: "Kaspa token risk report",
+    description: "Risk report for a KRC-20 token or KRC-721 collection on Kaspa: supply and mint state, holder concentration, deployer holdings, liquidity signs, risk flags and an overall risk level.",
+    tags: ["kaspa", "krc20", "token-risk", "research"],
+    params: { asset: { description: "krc20:<TICKER> or krc721:<NAME>", example: "krc20:NACHO", required: true } },
+    result: "Token facts, a list of risk flags, a risk level and a short written summary",
+  },
+  exposure: {
+    title: "Kaspa address traceability report",
+    description: "How traceable a Kaspa address is: other addresses provably controlled by the same owner (found from inputs spent together), its counterparties, its on-chain footprint, and a low / moderate / high exposure score with a written reading.",
+    tags: ["kaspa", "forensics", "privacy", "address-analysis"],
+    params: { address: { description: "A kaspa: address", example: KASPA_ADDRESS, required: true } },
+    result: "Linked addresses, counterparty and footprint figures, an exposure level and a written reading",
+  },
+  cluster: {
+    title: "Kaspa entity cluster",
+    description: "Starting from one Kaspa address, the set of addresses provably controlled by the same owner (addresses whose coins were spent together, followed transitively, up to 12 members), with each balance and the total KAS held.",
+    tags: ["kaspa", "forensics", "clustering", "address-analysis"],
+    params: { address: { description: "The kaspa: address to start from", example: KASPA_ADDRESS, required: true } },
+    result: "Member addresses with balances, the total held, and a written reading",
+  },
+  ghost: {
+    title: "Kaspa fund trace",
+    description: "Follow the money on Kaspa. For an address: its main sources and destinations and the net flow over its recent transactions. For a transaction id: where the funds came from, where they went and the fee.",
+    tags: ["kaspa", "forensics", "fund-trace"],
+    params: { target: { description: "A kaspa: address or a transaction id", example: KASPA_ADDRESS, required: true } },
+    result: "Sources, destinations, amounts and net flow, with a written reading",
+  },
+  redteam: {
+    title: "Kaspa covenant script review",
+    description: "Review of a Kaspa covenant script: disassembles it and flags known mistakes (no check of the outputs, constants baked in where a covenant id should be read, storage-mass and size limits, and others), each with a severity. A linter, not an audit: it gives no verdict that a script is safe.",
+    tags: ["kaspa", "covenants", "script-analysis", "developer-tools"],
+    params: { scriptHex: { description: "The covenant script, hex-encoded", example: "20aa…ac", required: true } },
+    result: "The disassembly and a list of findings with severities",
+  },
+  reserve: {
+    title: "Kaspa covenant reserve statement",
+    description: "A point-in-time statement of the KAS held at a Kaspa covenant address, as a signed attestation that can be checked independently. It states reserves at that moment, not solvency.",
+    tags: ["kaspa", "covenants", "attestation", "proof-of-reserve"],
+    params: { covenantAddress: { description: "The covenant's kaspa: address", example: KASPA_ADDRESS, required: true } },
+    result: "The balance found, the block it was read at, and the signed statement",
+  },
+};
+
+// The answer every call returns, whatever the service: the service's own result and the receipt
+// of the Kaspa payment the router made for it.
+export const RESPONSE_SCHEMA = (info) => ({
+  type: "object",
+  properties: {
+    ok: { type: "boolean" },
+    via: { type: "string", description: "always kaspa-x402-router" },
+    kaspaSettlement: {
+      type: "object",
+      description: "Receipt of the KAS payment the router made to the Kaspa service",
+      properties: {
+        network: { type: "string" }, txid: { type: "string" }, amountKas: { type: "number" },
+        finality: { type: "string" }, explorer: { type: "string" },
+      },
+    },
+    result: { type: "object", description: info.result },
+  },
+  required: ["ok", "result"],
+});
+
+export const inputSchemaFor = (info) => ({
+  type: "object",
+  properties: Object.fromEntries(Object.entries(info.params).map(([name, p]) => [name, { type: "string", description: p.description }])),
+  required: Object.entries(info.params).filter(([, p]) => p.required).map(([name]) => name),
+});
+
+export const exampleInputFor = (info) => Object.fromEntries(Object.entries(info.params).map(([name, p]) => [name, p.example]));
+
+// The required parameters a call is missing (empty counts as missing).
+export const missingParams = (info, query) =>
+  Object.entries(info.params).filter(([name, p]) => p.required && !String(query?.[name] ?? "").trim()).map(([name]) => name);
+
+const usd = (price) => Number(String(price).replace("$", "")).toFixed(6);
+
+// OpenAPI 3.1 document in the form x402scan registers a server from. `prices`: id → "$0.04" (the
+// price now; it follows the KAS rate, so each operation declares a range). `payOn`: "Base", …
+export function openapiDocument({ baseUrl, prices, payOn, version = "1.0.0" }) {
+  const paths = {};
+  for (const [id, info] of Object.entries(SERVICE_INFO)) {
+    if (!prices[id]) continue;
+    const min = usd(prices[id]);
+    paths[`/call/${id}`] = {
+      get: {
+        operationId: id,
+        summary: info.title,
+        description: info.description,
+        tags: info.tags,
+        "x-payment-info": {
+          price: { mode: "dynamic", currency: "USD", min, max: (Number(min) * 2).toFixed(6) },
+          protocols: [{ x402: {} }],
+        },
+        parameters: Object.entries(info.params).map(([name, p]) => ({
+          name, in: "query", required: !!p.required, description: p.description, schema: { type: "string" }, example: p.example,
+        })),
+        responses: {
+          200: { description: "The service's result and the receipt of the Kaspa payment", content: { "application/json": { schema: RESPONSE_SCHEMA(info) } } },
+          402: { description: "Payment Required" },
+        },
+      },
+    };
+  }
+  return {
+    openapi: "3.1.0",
+    info: {
+      title: "Kaspa x402 Router",
+      version,
+      description: `Kaspa analysis and research services, paid per call in USDC on ${payOn}. The router pays the Kaspa-side service in KAS and returns its result with a receipt of that payment.`,
+      "x-guidance": `Each service is one GET: /call/<service> with its parameter in the query, e.g. /call/ask?q=<question> or /call/research?asset=krc20:<TICKER>. An unpaid request answers 402 with the price in USDC on ${payOn}; pay with any x402 v2 client and repeat the request. You are charged only when the service answers. Prices follow the KAS price and are listed at /.`,
+    },
+    servers: [{ url: baseUrl }],
+    paths: {
+      ...paths,
+      "/": { get: { operationId: "index", summary: "Services, current prices and limits", security: [], responses: { 200: { description: "JSON" } } } },
+      "/health": { get: { operationId: "health", summary: "Health check", security: [], responses: { 200: { description: "JSON" } } } },
+    },
+  };
+}
+
+export function llmsTxt({ baseUrl, prices, payOn }) {
+  const lines = [
+    "# Kaspa x402 Router",
+    "",
+    `> Kaspa analysis and research services, paid per call in USDC on ${payOn} with the x402 protocol (v2). No account and no API key.`,
+    "",
+    "Call a service with GET. Without payment the answer is 402 and states the price; pay with an x402 client and repeat the request. You are charged only when the service answers.",
+    "",
+    "## Services",
+    "",
+  ];
+  for (const [id, info] of Object.entries(SERVICE_INFO)) {
+    if (!prices[id]) continue;
+    const q = Object.entries(info.params).map(([name, p]) => `${name}=<${p.description}>`).join("&");
+    lines.push(`- [${info.title}](${baseUrl}/call/${id}): ${info.description} Price now: ${prices[id]}. \`GET ${baseUrl}/call/${id}?${q}\``);
+  }
+  lines.push("", "## Machine-readable", "", `- [OpenAPI](${baseUrl}/openapi.json)`, `- [Prices and limits](${baseUrl}/)`, "");
+  return lines.join("\n");
+}

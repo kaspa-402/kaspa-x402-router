@@ -10,7 +10,7 @@ It is **not an asset bridge.** Nothing is locked, minted, or custodied in a pool
         ▼
   ┌─────────────────────────────┐
   │  kaspa-x402-router          │   Base side:  @x402/express + hosted x402 facilitator
-  │  /call?service=…            │   Kaspa side: kx402 pays the target gateway in KAS
+  │  /call/<service>            │   Kaspa side: kx402 pays the target gateway in KAS
   └─────────────────────────────┘
         │  KAS settlement (Kaspa mainnet)
         ▼
@@ -56,10 +56,10 @@ npm install
 #   KX402=/path/to/kx402/src/kx402.mjs   KX402_CONFIG=/path/to/.env.mainnet
 
 npm start        # router on :4402
-npm test         # pricing, limits, alert cadence, accepted networks, rebalance plan (no network)
+npm test         # pricing, limits, alerts, accepted networks, rebalance plan, catalog, request log (no network)
 
 # buyer (needs Base Sepolia USDC + a wallet key):
-node src/buyer.mjs "http://localhost:4402/call?service=exposure&address=kaspa:..."
+node src/buyer.mjs "http://localhost:4402/call/exposure?address=kaspa:..."
 ```
 
 ## Pricing
@@ -110,6 +110,8 @@ is charged. The alerter posts at 80 % of a daily limit and at the limit.
 - `src/server.mjs` — the router (corridor #1 `/call` + corridor #2 collect `/outbound`)
 - `src/pricing.mjs` — KAS-USD rate from several sources + the FX price formula
 - `src/limits.mjs` — payout limits per call and per day, with their ledger
+- `src/catalog.mjs` — what each service is: descriptions, parameters, `/openapi.json`, `/llms.txt`
+- `src/request-log.mjs` — one line per request to the paid routes (service, status, paid or not); nothing about the caller
 - `src/accepts.mjs` — the networks payment is taken on and the receiving address on each (`EXTRA_ACCEPTS`)
 - `src/rebalance.mjs`, `src/rebalance-plan.mjs` — KAS auto-rebalancer: sweeps all the payer's coins into one, leaving no change coin (`--dry` builds without submitting). Runs on a systemd timer; give its unit `TimeoutStartSec`. Needs a `kx402` checkout for the Kaspa SDK (`KX402_DIR`, default `~/kx402`)
 - `src/alert.mjs` — alerting: rebalancer stale/starved, float low, router down, failed settlements, payout limits (set `ALERT_WEBHOOK`); posts on a change, every 6 hours while it lasts, and when it clears

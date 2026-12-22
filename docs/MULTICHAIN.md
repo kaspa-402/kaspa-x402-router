@@ -621,8 +621,21 @@ and can pay the gateways directly without the router.
 7. Only then spend on reach: lists, posts, the seed bot's links pointing at a service a reader can pay
    for from Base.
 
-Steps 3, 4 and 6 are code on this router and can be written on a branch. Step 2 spends about a dollar
-on mainnet and needs the owner's go.
+**Written (branch `feat/discovery`, owner's go of 2026-12-22, not deployed):**
+
+- Step 3: `GET /call/<service>` is a resource of its own for each of the seven services, with a
+  description of what the buyer gets, its parameter, and its own price (`src/catalog.mjs`). An unpaid
+  probe gets its 402 without any parameter; a paid call with the parameter missing is refused before
+  any KAS is paid, and the buyer is not charged. `/call?service=` still works and no longer declares
+  the discovery extension.
+- Step 4: `/openapi.json` in the form x402scan registers from, and `/llms.txt`.
+- Step 6: a request log (`src/request-log.mjs`): time, service, status, paid or not, network. Nothing
+  about the caller and none of the request's input.
+- **Missing: an output example per service.** The discovery extension carries an output only as an
+  example, and an invented one is what was wrong before. Real ones come from the first paid call of
+  each service.
+
+Step 2 (about a dollar on mainnet) has the owner's go, after the deploy.
 
 ---
 
