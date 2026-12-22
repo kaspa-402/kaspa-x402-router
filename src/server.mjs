@@ -14,6 +14,7 @@ import { SERVICES, DEFAULT_USD, BASE_TARGETS, buildTargetUrl } from "./services.
 import { refreshRate, rateInfo, rateState, costUsd, priceUsd, maxSompi } from "./pricing.mjs";
 import { payBaseService } from "./outbound.mjs";
 import { createLimiter, limitsFromEnv, ledgerPath, LimitExceeded } from "./limits.mjs";
+import { acceptsFromEnv, networkName } from "./accepts.mjs";
 config({ path: process.env.ENV_FILE || ".env" });
 
 const { EVM_ADDRESS, EVM_NETWORK, FACILITATOR_URL, PORT, KX402, KX402_CONFIG, ROUTER_SECRET } = process.env;
@@ -30,7 +31,11 @@ const RESOURCE_URL = process.env.ROUTER_RESOURCE_URL || "https://router.kaspa-40
 // Mainnet: Coinbase CDP facilitator (signed JWT auth from CDP_API_KEY_ID/SECRET). Testnet: x402.org.
 const useCdp = !!(process.env.CDP_API_KEY_ID && process.env.CDP_API_KEY_SECRET);
 const facilitatorClient = new HTTPFacilitatorClient(useCdp ? createFacilitatorConfig() : { url: FACILITATOR_URL });
-const resourceServer = new x402ResourceServer(facilitatorClient).register(EVM_NETWORK, new ExactEvmScheme());
+// Networks the router takes payment on: EVM_NETWORK, plus any in EXTRA_ACCEPTS (accepts.mjs).
+const ACCEPTS = acceptsFromEnv();
+const PAY_ON = ACCEPTS.map((a) => networkName(a.network)).join(", ").replace(/, ([^,]*)$/, " or $1");
+const resourceServer = new x402ResourceServer(facilitatorClient);
+for (const a of ACCEPTS) resourceServer.register(a.network, new ExactEvmScheme());
 
 // Payout limits per call and per UTC day, for each corridor (limits.mjs). Bad values stop the start.
 const limiter = createLimiter({ file: ledgerPath(), limits: limitsFromEnv() });
@@ -51,7 +56,8 @@ app.get("/", (_req, res) =>
     payoutLimits: limiter.status(),
     network: EVM_NETWORK,
     receiver: EVM_ADDRESS,
-    usage: "GET /call?service=<id>&<params>  (pay USDC on Base, get the Kaspa service result)",
+    accepts: ACCEPTS.map((a) => ({ network: a.network, name: networkName(a.network), asset: "USDC", receiver: a.payTo })),
+    usage: `GET /call?service=<id>&<params>  (pay USDC on ${PAY_ON}, get the Kaspa service result)`,
   }),
 );
 app.get("/health", (_req, res) => res.json({ ok: true }));
@@ -96,21 +102,22 @@ app.use(
   paymentMiddleware(
     {
       "GET /call": {
-        accepts: {
+        // The same USD price on every network the router accepts; the buyer picks one.
+        accepts: ACCEPTS.map((a) => ({
           scheme: "exact",
           // FX pricing: charge the Kaspa service's cost (in USDC at the live rate) + margin, per service.
           // (Unknown services are rejected by the pre-check below, before this runs — so svc is valid here.)
           price: (context) => priceUsd(SERVICES[context.adapter.getQueryParam?.("service")]?.usd ?? DEFAULT_USD),
-          network: EVM_NETWORK,
-          payTo: EVM_ADDRESS,
-        },
+          network: a.network,
+          payTo: a.payTo,
+        })),
         // Canonical, query-less resource URL + a searchable name/tags so CDP catalogs ONE stable entry
         // (not a distinct resource per query string). These are metadata only — not part of the signed
         // EIP-3009 authorization — so settlement is unaffected.
         resource: RESOURCE_URL,
         serviceName: "Kaspa x402 Router",
         tags: ["kaspa", "cross-chain", "usdc", "base", "router"],
-        description: "Pay USDC on Base; the router pays the target Kaspa x402 service in KAS and returns its result + a settlement receipt. Price = Kaspa cost × live FX + margin.",
+        description: `Pay USDC on ${PAY_ON}; the router pays the target Kaspa x402 service in KAS and returns its result + a settlement receipt. Price = Kaspa cost × live FX + margin.`,
         mimeType: "application/json",
         // Bazaar discovery: describe how to call /call so facilitators/agents can catalog + invoke it.
         extensions: {
@@ -283,5 +290,5 @@ setInterval(refreshRate, 60_000).unref();
 if (!rateState().ok) console.error("starting without a usable KAS-USD rate — not quoting until one is available:", rateState().reason);
 
 app.listen(Number(PORT || 4402), () =>
-  console.log(`kaspa-x402-router on :${PORT || 4402}  (receiver ${EVM_ADDRESS} on ${EVM_NETWORK}; facilitator ${useCdp ? "CDP/mainnet" : "x402.org/testnet"}; KAS-USD ${rateInfo().kasUsd}, margin ${rateInfo().margin}; payout limits ${JSON.stringify(limitsFromEnv())})`),
+  console.log(`kaspa-x402-router on :${PORT || 4402}  (receiving ${ACCEPTS.map((a) => `${a.payTo} on ${a.network}`).join(", ")}; facilitator ${useCdp ? "CDP/mainnet" : "x402.org/testnet"}; KAS-USD ${rateInfo().kasUsd}, margin ${rateInfo().margin}; payout limits ${JSON.stringify(limitsFromEnv())})`),
 );

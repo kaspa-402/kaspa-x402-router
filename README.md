@@ -52,10 +52,11 @@ npm install
 #   PRICE_SOURCES=kaspa-api,kraken,kucoin,mexc   # at least two (see Pricing)
 #   LIMIT_INBOUND_CALL_USD=0.50  LIMIT_INBOUND_DAY_USD=5      # see Limits
 #   LIMIT_OUTBOUND_CALL_USD=1.50 LIMIT_OUTBOUND_DAY_USD=3
+#   EXTRA_ACCEPTS=eip155:137=0x...,eip155:42161=0x...   # optional: also take USDC on Polygon / Arbitrum
 #   KX402=/path/to/kx402/src/kx402.mjs   KX402_CONFIG=/path/to/.env.mainnet
 
 npm start        # router on :4402
-npm test         # pricing, limits, alert cadence (no network)
+npm test         # pricing, limits, alert cadence, accepted networks, rebalance plan (no network)
 
 # buyer (needs Base Sepolia USDC + a wallet key):
 node src/buyer.mjs "http://localhost:4402/call?service=exposure&address=kaspa:..."
@@ -109,7 +110,8 @@ is charged. The alerter posts at 80 % of a daily limit and at the limit.
 - `src/server.mjs` — the router (corridor #1 `/call` + corridor #2 collect `/outbound`)
 - `src/pricing.mjs` — KAS-USD rate from several sources + the FX price formula
 - `src/limits.mjs` — payout limits per call and per day, with their ledger
-- `src/rebalance.mjs` — KAS auto-rebalancer (sweeps payer↔payee; runs on a systemd timer)
+- `src/accepts.mjs` — the networks payment is taken on and the receiving address on each (`EXTRA_ACCEPTS`)
+- `src/rebalance.mjs`, `src/rebalance-plan.mjs` — KAS auto-rebalancer: sweeps all the payer's coins into one, leaving no change coin (`--dry` builds without submitting). Runs on a systemd timer; give its unit `TimeoutStartSec`. Needs a `kx402` checkout for the Kaspa SDK (`KX402_DIR`, default `~/kx402`)
 - `src/alert.mjs` — alerting: rebalancer stale/starved, float low, router down, failed settlements, payout limits (set `ALERT_WEBHOOK`); posts on a change, every 6 hours while it lasts, and when it clears
 - `src/buyer.mjs` — a test client that pays and fetches (corridor #1)
 - `src/outbound.mjs` — corridor #2 outbound leg: pay a Base x402 service as a client

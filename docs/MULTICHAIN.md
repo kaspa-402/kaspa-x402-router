@@ -1,23 +1,25 @@
 # Multichain: payable from many chains, one float
 
-Status: **proposal**, written 2026-12-22. Nothing in it is deployed. Each step that touches the live
-router or mainnet waits for the owner's go; the decisions needed are listed in §9.
+Status: written 2026-12-22 as a proposal; the owner's decisions of the same day are recorded in §9.
+**Done on mainnet so far:** the hung rebalancer stopped and the KAS float repaired (§1.1). **Not yet
+deployed:** everything in §2 and §3 (the router restart waits for the owner's word).
 
 Goal: a payer on as many chains as possible can buy a Kaspa x402 service through the router, and the
 router keeps **one** working float (KAS) instead of one per chain.
 
 The short version:
 
-- **The live router is up but cannot settle a call today** (§1). That comes first.
+- **The live router was up but could not settle a call** (§1). The float is repaired (§1.1).
+- **It is listed nowhere a buyer would look**, which is the first reason it has had no paying traffic
+  since July (§10).
 - **Hardening is written and tested on this branch, not deployed** (§2).
-- **Inbound, direct** (§3): our facilitator already settles USDC on four more mainnets. Adding them needs
-  receiving addresses and no float. Worth doing for Solana; the others are cheap but carry little demand.
-- **Inbound via NEAR Intents** (§4): a sound way to reach payers on other chains with the money still
-  arriving as USDC on Base. The spec is six days old and has no released implementation, and it changes
-  one property we rely on: the payer pays *before* the service runs. Design now, build when the upstream
-  code lands.
-- **Outbound** (§5): Base is where the paid services are. Nothing beyond Base is worth a float now.
+- **Inbound, direct** (§3): our facilitator already settles USDC on four more mainnets. Decided:
+  Polygon and Arbitrum are added, at a receiving address of the owner's; Solana and the rest are not,
+  for now.
+- **Inbound via NEAR Intents** (§4): **parked.** The design stays here; nothing is applied for or built.
+- **Outbound** (§5): Base is where the paid services are. No float beyond Base.
 - **NEAR Intents does not support Kaspa** (§4.9), so it cannot replace the KAS leg or the KAS float.
+- **`kx402` can now fund a payment from several coins** (§6), on a local branch, not published.
 
 ---
 
@@ -28,7 +30,7 @@ The short version:
 | `https://router.kaspa-402.org/health` | 200 `{"ok":true}`; process up since 2026-11-26 00:44 UTC, no restarts |
 | `/` | quoting at KAS-USD 0.0209 (one source, `api.kaspa.org`), margin 0.20, network `eip155:8453` |
 | Can it settle a call? | **No.** `kx402 pay --dry` on the cheapest service (`ask`, 1.43 KAS): `no funding UTXO covers 155575499 sompi`. A buyer gets a 502 and is not charged. |
-| Rebalancer | **Hung since 2026-12-01 00:09:30 UTC** (unit `activating (start)`, PID 1006930). Its last status file, 00:06:30 that day, says `action: error`. The unit has no timeout, so the timer has not fired since. |
+| Rebalancer | **Hung since 2026-12-01 00:09:30 UTC** (unit `activating (start)`). Its last status file, 00:06:30 that day, says `action: error`. The unit has no timeout, so the timer has not fired since. |
 | Alerter | Running, and **posting to the webhook every 3 minutes since 2026-11-21** (about 479 posts a day). The text of the "stale" alert holds the minutes since the last run, so it never matches the previous run and is never held back. |
 
 ### Float balances
@@ -41,7 +43,7 @@ The short version:
 | USDC outbound payer `0xCB3f…9dd9` | Base | **0.618 USDC**, 0 ETH | unchanged since 2026-07-23 |
 
 Why the KAS float is unusable: `kx402` pays a call from **one** coin that covers the price plus fee
-(`~/kx402/src/core.mjs:817`, `selectFundingUtxo`). Each run of the rebalancer that swept the loop left a
+(`selectFundingUtxo` in `kx402`'s `src/core.mjs`). Each run of the rebalancer that swept the loop left a
 change coin of about 0.195 KAS in the payer (`src/rebalance.mjs:68`, "leave 0.2 KAS"), and its "fewest,
 largest" selection never picks those up again. After 442 sweeps, 86 KAS sits in coins too small to pay
 anything. The loop as a whole holds 95.6 KAS; nothing is lost, it is fragmented.
@@ -69,21 +71,28 @@ Neither wallet's USDC balance has changed since. The router has had no paying bu
 - Since the last payer coin above 1.5 KAS was spent (2026-11-02 19:11 UTC) every call would have failed.
   The log shows none, so none was attempted.
 
-### What this needs (owner's go; nothing done)
+### 1.1 Repair, 2026-12-22 23:00–23:20 UTC (owner's go)
 
-1. Stop the hung rebalancer process and give the unit `TimeoutStartSec`.
-2. Change the rebalancer so it leaves no change coin, sweeps small coins a batch at a time, and holds
-   several funding coins (§6). Dry-run it first: the cause of the `error` on 2026-12-01 is not known,
-   because no log of it survives.
-3. Deploy the alerter fix from this branch (§2.3) so the webhook goes quiet.
-4. Decide whether the seed bot keeps sharing the router's payer wallet.
+| Step | Result |
+|---|---|
+| Rebalancer timer and hung unit stopped | done; the timer **stays stopped** until this branch is deployed, because the unit runs the old script |
+| Cause of the hang | found: the first resolver in the script's list hands out a node that accepts the connection and never answers, and the SDK's own connect timeout does not fire for it. The old script always took the first resolver's node. |
+| Rebalancer rewritten (`src/rebalance.mjs`, `src/rebalance-plan.mjs`) | sweeps **all** the payer's coins into one, so no change coin is left; sweeps again whenever the payer holds more than 20 coins (`MAX_PAYER_COINS`); takes the payee's coins only when the payer alone is short; tries the next node when one does not answer; gives up after 120 s; `--dry` builds and prints without submitting |
+| Unit | `TimeoutStartSec=180` added to `kaspa-x402-rebalance.service` |
+| Dry run | 7 transactions, 449 coins in, one coin out. (Two earlier dry runs failed on the SDK's sweep arguments; nothing had been submitted.) |
+| Real run, 23:15 UTC | the same 7 transactions, final `8602be12741ef9082befc6af400e1efd1bf18f323a3b404c8aabb69f3d6bd430`. **Payer: one coin of 87.377 KAS.** Fees 0.515 KAS: mainnet's minimum is now 100 sompi per gram of mass. |
+| Check | a second run reports `healthy`; the live `kx402` builds the dearest call (`redteam`, 8.9 KAS) in a dry run |
+
+Still open on the live router: the alerter keeps posting every three minutes, and the router quotes
+from one price source, until §2 is deployed.
 
 ---
 
 ## 2. Hardening (on this branch, tested, not deployed)
 
-`npm test` runs 23 tests (`test/`), no network. The changed router was also started locally on a spare
-port with the testnet configuration: it quotes, refuses when the rate is stale, refuses over a limit.
+`npm test` runs 35 tests (`test/`), no network. The changed router was also started locally on a spare
+port: with the testnet configuration it quotes, refuses when the rate is stale and refuses over a limit;
+with the mainnet facilitator it offers Base, Polygon and Arbitrum (§3). No payment was made in either.
 
 ### 2.1 Pricing (`src/pricing.mjs`)
 
@@ -107,7 +116,7 @@ port with the testnet configuration: it quotes, refuses when the rate is stale, 
 | inbound | KAS to a Kaspa gateway, valued in USD | `LIMIT_INBOUND_CALL_USD` 0.50 | `LIMIT_INBOUND_DAY_USD` 5 |
 | outbound | USDC to a Base service | `LIMIT_OUTBOUND_CALL_USD` 1.50 | `LIMIT_OUTBOUND_DAY_USD` 3 |
 
-The defaults are proposals (§9).
+The defaults were approved on 2026-12-22 (§9).
 
 - A payout is **written to a ledger before it is made** (`~/.k402/router-payouts.jsonl`) and counts
   from then on, also when it fails: a payment that failed half-way may have moved value. A payout that
@@ -151,19 +160,34 @@ Asked of the Coinbase CDP facilitator's `/supported` on 2026-12-22, with our key
 It also offers `upto` and `batch-settlement` on the same networks. Pricing per its docs: 1,000
 settlements a month free, then $0.001 each. **The router registers one of these: Base.**
 
-### Proposal
+### Decided (2026-12-22)
 
 Every entry is USDC, same price, settled by the same facilitator, **after** the service has run (so a
 failed call still charges nobody).
 
-| Order | Entry | Why | Receiving address |
-|---|---|---|---|
-| 1 | **Solana** USDC | the only chain besides Base with real buyers (§5) | a **new Solana address** of the owner's, with its USDC token account created before the first payment |
-| 2 | Polygon, Arbitrum USDC | free to add; sellers list them, buyers barely use them | the existing receiver `0xF2d9…0C20` — a plain account, so the same key controls it on every EVM chain |
-| 3 | World Chain, Monad | same, less demand still | same address |
+| Entry | Decision | Receiving address |
+|---|---|---|
+| Base USDC | stays | `0xF2d9c81a5D1667b7195F8726Ed8BecbA666C0C20` |
+| **Polygon, Arbitrum USDC** | **add** | `0x338b4862E4A084423e5Ab8BF3D3a1C817092eF43`, given by the owner. On Arbitrum and Base it is a plain account that has never sent a transaction; Polygon could not be read from here (public endpoints refused). |
+| Solana USDC | not now | would need a new Solana address and its USDC token account, `@x402/svm`, and the x402 packages from 2.19 to 2.35 |
+| World Chain, Monad | not now | — |
 
-Work needed: `@x402/svm`, and the x402 packages from 2.19 to the current 2.35 (a version jump to test
-on Base Sepolia and Solana devnet first). The bazaar listing stays one resource with more `accepts`.
+How it is switched on (`src/accepts.mjs`): `EXTRA_ACCEPTS=eip155:137=<address>,eip155:42161=<address>`
+in the router's environment. Without it the router offers Base alone, as today. A network not on the
+module's list, or an address that fails its checksum, stops the start. The installed x402 packages
+(2.19) already know native USDC on both chains; no upgrade is needed. The bazaar listing stays one
+resource with three `accepts`.
+
+Started locally against the mainnet facilitator, the 402 offers:
+
+| Network | USDC contract | Pay to |
+|---|---|---|
+| `eip155:8453` | `0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913` | `0xF2d9…0C20` |
+| `eip155:137` | `0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359` | `0x338b…eF43` |
+| `eip155:42161` | `0xaf88d065e77c8cC2239327C5EDb3A432268e5831` | `0x338b…eF43` |
+
+**Before either chain is announced:** one real cent-sized payment on each, and the owner sees it arrive
+at `0x338b…eF43` in his own wallet. That is the only proof the address is one he controls on that chain.
 
 ### Consolidating the income
 
@@ -172,7 +196,7 @@ float. USDC then sits at the receiving address on each chain. Options:
 
 | Option | How | Cost | Catch |
 |---|---|---|---|
-| **A. Leave it, sweep by hand over a threshold** (recommended) | owner moves USDC to Base or to an exchange when a chain holds more than, say, $20 | gas on that chain at sweep time (a few cents of POL, ETH or SOL) | owner's manual step; the receiver key is not on the server, which is the point |
+| **A. Leave it, sweep by hand over a threshold** (**decided**: $20 a chain, to the owner's wallet) | owner moves USDC to Base or to an exchange when a chain holds more than, say, $20 | gas on that chain at sweep time (a few cents of POL, ETH or SOL) | owner's manual step; the receiver key is not on the server, which is the point |
 | B. Receive straight at an exchange deposit address | `payTo` = the exchange's USDC address per chain | none | exchanges set minimum deposits and may not credit cent-sized transfers; a deposit address can be retired |
 | C. Automatic sweep | a hot key on the server bridges to Base (Circle CCTP or 1Click) | bridge fee | puts a key that holds income on the server; not worth it at this volume |
 
@@ -184,6 +208,11 @@ conversion path. NEAR Intents (§4) covers them with USDC still arriving on Base
 ---
 
 ## 4. Inbound via NEAR Intents
+
+> **Parked (owner, 2026-12-22).** This section is kept as the design. Nothing is applied for and
+> nothing is built. Revisit when upstream releases an implementation. Before any build, two things need
+> legal review: the duty to refund a payer who paid before a service we then could not deliver, and the
+> 1Click terms.
 
 Source: `specs/schemes/exact/scheme_exact_nearintents.md` in `x402-foundation/x402`, as merged on
 2026-12-16 (PR #3370, commit `642157b5`), and the 1Click API documentation read on 2026-12-22.
@@ -403,6 +432,26 @@ the receiver, whose key is off the server (§9, decision 9).
 
 ## 6. Concurrency: what `kx402` needs to expose
 
+### 6.0 Done now (owner's go, 2026-12-22): local branch `feat/multi-coin-funding` of `kx402`, three commits, not pushed, not published
+
+| Change | Detail |
+|---|---|
+| **A payment funded from several coins** | one coin when one covers it, as before; otherwise the largest coins first, up to 50 (`src/funding.mjs`). The fragmented wallet of §1 could have paid every service this way. |
+| **Fee** | still 0.02 KAS up to 13 coins; above that it follows the transaction's mass at the network minimum plus 10 % (about 0.068 KAS at 50 coins). A transaction whose fee would be under the SDK's minimum is not handed out. |
+| **Spent and change outpoints in the result** | `spent` and `change`, each a list of `{ txid, index, amount }`, in the `--json` result, in `--dry`, and from `payExact` (item 3 below) |
+| **No hang on a dead node** | each connection attempt has a hard timeout and the next resolved node is tried, up to four. Not asked for; it is the fault that hung the rebalancer (§1.1), and several `kx402` calls made here hung on it too. |
+
+Evidence: 12 unit tests; build-only dry runs against the wallet while it was still in 449 coins (6 coins
+for `ask`, mass 8,022; 44 coins for `redteam`, mass 53,014, fee above the minimum). **Not yet proven: a
+multi-coin payment that was broadcast and accepted by a gateway.** The wallet is one coin again, so that
+needs a test wallet split on purpose (TN10, or a few KAS on mainnet).
+
+The live router runs `kx402` from its local checkout on `main`, so none of this is in use until that
+checkout moves. Deferred by the owner: pinning and the other items below. A new npm version: the owner
+is told first.
+
+### 6.1 Still needed for concurrent settlements
+
 Today the router settles one Kaspa payment at a time (`payKaspaSerial`) because each call starts its
 own `kx402` process, each process picks the largest coin (`core.mjs:817`), and two processes pick the
 same one. A payment takes seconds to minutes, so that queue is the router's throughput.
@@ -413,7 +462,7 @@ What `kx402` needs, in order:
    `payExact`. With a pin, `selectFundingUtxo` uses that coin or fails; it never falls back to another.
 2. **A coin listing.** `kx402 utxos --json`: outpoint, amount, DAA score. The router builds its pool
    from this instead of opening its own node connection.
-3. **What was spent and what came back.** The JSON result names the outpoint it spent and the change
+3. ~~**What was spent and what came back.**~~ Done (§6.0). The JSON result names the outpoint it spent and the change
    outpoint and amount it created, so the pool can hand the change out again without waiting to see it
    on chain (or deliberately wait until it is confirmed: the pool's choice).
 4. **Where it failed.** A `stage` in the result or a distinct exit code: failed *before* broadcast
@@ -470,62 +519,116 @@ router runs from the local checkout. These changes would go out as one new versi
 
 ---
 
-## 8. Proposed order
+## 8. Order
 
-1. Revive the float and quiet the alerter (§1). Deploy the hardening (§2).
-2. Check the settlement result after each inbound call; make the outbound gateway ask before collecting.
-3. Solana as a direct inbound entry (§3), certified with one cent.
-4. `kx402` pinning and the coin pool (§6), when there is traffic to need it.
-5. NEAR Intents (§4): apply for the 1Click key now if the terms are acceptable; build when the upstream
-   implementation is released; open with a floor, a ceiling and a small daily cap.
+1. ~~Revive the float~~ done (§1.1). Deploy the hardening, the new rebalancer and the alerter (§2):
+   one router restart, the owner is told first.
+2. Get listed and get one outside payment (§10): this is what stands between the router and any traffic.
+3. Polygon and Arbitrum switched on (§3), each certified with one cent.
+4. Check the settlement result after each inbound call; make the outbound gateway ask before collecting.
+5. `kx402`: prove a multi-coin payment end to end; pinning and the coin pool when there is traffic.
+6. NEAR Intents (§4): parked.
 
 ---
 
-## 9. Decisions needed from the owner
+## 9. Decisions (owner, 2026-12-22)
 
-**The live router**
+| # | Question | Decision |
+|---|---|---|
+| 1 | Stop the hung rebalancer, repair the float | **Go**, dry run first; timeout on the unit; the rebalancer picks up its own change coins. Done (§1.1). |
+| 2 | Seed bot's wallet | **Its own.** Done (§11). |
+| 3 | Deploy the hardening | **Go**, after the float repair; the owner is told before the restart. |
+| 4–7 | Price sources, age and spread; limits; alert reminder; README wording | **Approved as proposed.** |
+| 8 | More direct chains | **Polygon and Arbitrum**, receiving at `0x338b4862E4A084423e5Ab8BF3D3a1C817092eF43`. No Solana, World Chain or Monad for now. |
+| 9 | Where income goes | Stays at the receiver; its key is off the server. |
+| 10 | Sweep | $20 a chain, by hand, to the owner's wallet. |
+| 11–16 | NEAR Intents | **Parked** (§4). |
+| 17 | Float beyond Base | **None.** |
+| 18 | Outbound float | The owner tops up `0xCB3f38582762CF22814968a789642c8717619dd9` (Base, USDC) with about $10 by hand. |
+| 19 | `kx402` | **Go now** for multi-coin funding and for spent and change outpoints in the result (§6.0). Pinning and the rest deferred. The owner is told before a new npm version. |
+| 20 | This branch | Scan for LAN addresses, host names, local paths and webhook URLs, then push and open the pull request. |
 
-1. Go to stop the hung rebalancer and repair the float (a rebalancer change, dry-run first, then
-   mainnet transactions inside our own two wallets)?
-2. Does the seed bot keep using the router's payer wallet, get its own, or stay off?
-3. Go to deploy the hardening of §2 (restart of the router; the alerter picks its change up by itself)?
+### Still open
 
-**Hardening values**
+1. **The router restart** that deploys §2, the new rebalancer and (if wanted at the same time) §3.
+2. **Base's receiver:** `0x338b…eF43` was given for Polygon and Arbitrum. Base keeps `0xF2d9…0C20`
+   unless the owner says to move it too.
+3. **Outbound float against its day limit.** With about $10 in a wallet whose key is on the server, a
+   leaked shared secret could spend $3 a day (the limit of §2.2) until noticed. Keep $3, or raise the
+   float and accept that.
+4. **`kx402`:** push the branch? Prove a multi-coin payment on TN10 or with a few KAS on mainnet?
+5. **Listing** (§10): which of the first steps to take.
 
-4. Price sources: the default four (`kaspa-api`, `kraken`, `kucoin`, `mexc`)? Age 180 s, spread 5 %?
-5. Limits: inbound $0.50 a call and $5 a day; outbound $1.50 a call and $3 a day?
-6. Alert reminder every 6 hours?
-7. README wording (§2.4): acceptable as written on this branch?
+---
 
-**Inbound, direct**
+## 10. Why the router has had no paying traffic since July
 
-8. Add Solana? If yes, the owner creates the Solana receiving address and its USDC token account.
-   Add Polygon and Arbitrum at the existing address `0xF2d9…0C20` (confirm you hold its key and it is
-   not an exchange address)? World Chain and Monad?
-9. Where income goes: stay at a receiver whose key is off the server and sweep by hand (recommended),
-   or deliver some of it to the outbound payer wallet so corridor #2 funds itself?
-10. Sweep threshold per chain (proposed $20), and the destination.
+### What the records show
 
-**NEAR Intents**
+| Record | What it says |
+|---|---|
+| Base chain, receiver `0xF2d9…0C20` | 11 payments in all, $0.46, from **2 payer addresses**, the last on 2026-07-26 04:50 UTC. The certification and the tests of July account for payments of this kind; nothing marks any of them as a buyer who was not us. |
+| Router's failure log | one entry, our own test (§1) |
+| Router's request log | **none exists.** The units' journal is not kept, and the router writes no access log, so we cannot say how many unpaid 402 probes arrived, or from whom. Cloudflare's analytics for the host would show request counts; that is on the owner's dashboard. |
+| Float | from 2026-11-02 the payer could not fund any call (§1). A buyer in those seven weeks would have got a 502. The failure log shows nobody tried. |
 
-11. Are the 1Click terms acceptable (BVI counterparty, KYC/AML duties on the developer, restricted
-    jurisdictions, no recovery process)? If yes, the owner applies for the partner key.
-12. Wait for the upstream implementation (recommended), or write our own facilitator from the spec now?
-13. Refunds when we were paid and could not deliver: by hand from the receiver, or from a wallet with a
-    key on the server? Within how many days (the trust statement needs the number)?
-14. Floor and ceiling for a call offered through this scheme (proposed $0.10 and $0.50), deposit window
-    (proposed 300 s), daily cap on quotes.
-15. Which origins to list first (proposed: USDC and USDT on Ethereum, Arbitrum, Optimism, BNB; native
-    ETH), and no app fee.
-16. The trust statement (§4.10): approve the text, and where it is published.
+### What the marketplaces show (read 2026-12-22, 23:00 UTC)
 
-**Outbound and concurrency**
+| Place | Listed? | Evidence |
+|---|---|---|
+| Coinbase CDP Bazaar | **No** | the merchant lookup for our receiver returns `total: 0`; no entry among the 52,154 resources paged; a search for the host returns nothing. A search for "kaspa" returns 20 resources from three other sellers. |
+| x402scan | **No** as a server (the host's page is "Not Found"). The receiver is known as a recipient, from chain data: 11 transactions, $0.46, 2 buyers, last 2026-07-26. | x402scan registers a server from `/openapi.json`; the router answers 404 there, and at `/.well-known/x402` and `/llms.txt`. |
+| agentic.market | **No** | its search for "kaspa" returns the same three other sellers |
+| GitHub lists of x402 services | **No** | six "awesome-x402" lists read; none mentions Kaspa |
 
-17. No float beyond Base for now: agreed?
-18. Top up the outbound float (0.618 USDC), and to what level relative to its day limit?
-19. `kx402` changes of §6 (pinning, listing, stages, reserve-at-selection) and a new npm version: go,
-    and when?
+How a listing comes about, from the x402 and CDP documentation: the Bazaar catalogs a resource **when
+the facilitator settles a payment whose payload echoes the resource's `bazaar` extension**. Declaring
+the extension on the server catalogs nothing by itself, and a buyer whose client does not echo it
+catalogs nothing either. Search results are then ranked by calls and distinct payers **over the last 30
+days**, with the completeness of the description and output schema. We could not find a stated expiry;
+that the router is absent after 11 settlements means either the July payments did not echo the
+extension, or entries without recent activity drop out. Which one is not known.
 
-**This branch**
+### What a crawler or an agent sees at the router today
 
-20. Push `docs/multichain` and open a pull request? The repository is public.
+- One resource URL, `/call`, for seven different services at seven prices. A catalog shows one entry
+  whose description says "pay USDC, the router pays a Kaspa service" and never says what a buyer gets.
+- The output example is a placeholder.
+- No `openapi.json`, so x402scan cannot register it at all.
+- `/call` without a service answers 402 (kept on purpose for crawlers) but a payment to it is refused.
+
+### The plain reading
+
+Nobody can find it, and for seven weeks it could not have served them. Price is probably not the first
+problem: the cheapest call is 4 cents. The services themselves (Kaspa address
+exposure, KRC-20 research, covenant review) serve a small audience, and that audience mostly holds KAS
+and can pay the gateways directly without the router.
+
+### What to try first, in order
+
+1. **Deploy §2 and keep the float whole**, so a first buyer is served. Without this the rest is wasted.
+2. **Get catalogued with one real payment per service**: pay each service once from a wallet that is
+   not the operator's usual one, with a current x402 client that echoes the `bazaar` extension, and
+   then read the merchant lookup to see the entry appear. About $1 in all. If no entry appears, the
+   fault is in our declaration and we learn that for a dollar.
+3. **One resource per service** (`/call/ask`, `/call/research`, …), each with a description of what the
+   buyer gets, a real output example, and its own price. Seven findable entries instead of one vague one.
+4. **Serve `/openapi.json`** (and `/llms.txt`) and register the host on x402scan.
+5. **Lead with the two services an agent on Base might want without caring about Kaspa**: `ask`
+   (a question answered for 4 cents) and `research` (a token risk report). The rest are for Kaspa users.
+6. **Keep a request log** (service, status, whether paid; no addresses of callers) so that the next time
+   this question is asked there is an answer.
+7. Only then spend on reach: lists, posts, the seed bot's links pointing at a service a reader can pay
+   for from Base.
+
+Steps 3, 4 and 6 are code on this router and can be written on a branch. Step 2 spends about a dollar
+on mainnet and needs the owner's go.
+
+---
+
+## 11. The seed bot's wallet
+
+The seed bot paid the gateways from the router's payer wallet. Since 2026-12-22 it has its own wallet,
+`kaspa:qr0j5002l2kz9q2phmgk0p2ke2nxxelk3g9jf7yqdd5pwm26f4tyxmhw53c6e`, so the router's float is the
+router's alone and the bot's payments can be told apart on chain. The wallet is empty until the owner
+funds it; the bot does not pay until then.
