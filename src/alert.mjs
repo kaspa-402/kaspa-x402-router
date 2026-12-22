@@ -3,6 +3,8 @@
 // Set ALERT_WEBHOOK in .env.mainnet (a Discord webhook or any endpoint that accepts {content}).
 import { config } from "dotenv";
 import fs from "node:fs";
+import { decide } from "./alert-state.mjs";
+import { limitsFromEnv, ledgerPath, spentOn, dayOf, limitAlerts } from "./limits.mjs";
 config({ path: process.env.ENV_FILE || ".env.mainnet" });
 
 const HOME = process.env.HOME;
@@ -12,41 +14,49 @@ const ROUTER_HEALTH = process.env.ROUTER_HEALTH || "http://localhost:8527/health
 const STATUS = `${HOME}/.k402/rebalance-status.json`;
 const FAILED = `${HOME}/.k402/router-failed-settlements.jsonl`;
 const STATE = `${HOME}/.k402/router-alert-state.json`;
+const REPEAT_MS = Number(process.env.ALERT_REPEAT_HOURS || "6") * 3600_000; // an alert that lasts is posted again this often
 const now = Math.floor(Date.now() / 1000);
 
+// Each alert has a key (what is wrong) and a text (with the figures of this run). Posting is decided
+// on the keys — see alert-state.mjs.
 const alerts = [];
+const alert = (key, text) => alerts.push({ key, text });
 
 // router reachable?
 let up = false;
 try { up = !!(await (await fetch(ROUTER_HEALTH, { signal: AbortSignal.timeout(5000) })).json()).ok; } catch {}
-if (!up) alerts.push("🔴 router DOWN — localhost:8527 not responding");
+if (!up) alert("router-down", `🔴 router DOWN — ${ROUTER_HEALTH} not responding`);
 
 // rebalancer health (from its status file)
 try {
   const s = JSON.parse(fs.readFileSync(STATUS, "utf8"));
   const age = now - (s.ts || 0);
-  if (age > 600) alerts.push(`🟠 rebalancer STALE — last run ${Math.round(age / 60)}m ago (timer stopped?)`);
-  if (s.action === "starved") alerts.push("🔴 KAS loop STARVED — add KAS to the float (payer wallet)");
+  if (age > 600) alert("rebalancer-stale", `🟠 rebalancer STALE — last run ${Math.round(age / 60)}m ago (timer stopped?)`);
+  if (s.action === "starved") alert("loop-starved", "🔴 KAS loop STARVED — add KAS to the float (payer wallet)");
   if (s.payerLargestKas != null && s.payerLargestKas < MIN)
-    alerts.push(`🟠 payer float low — ${s.payerLargestKas.toFixed(2)} KAS < min ${MIN}`);
-} catch { alerts.push("🟠 rebalancer status file missing — is the rebalance timer running?"); }
+    alert("float-low", `🟠 payer float low — ${s.payerLargestKas.toFixed(2)} KAS < min ${MIN}`);
+} catch { alert("rebalancer-status-missing", "🟠 rebalancer status file missing — is the rebalance timer running?"); }
 
-// failed settlements (USDC collected, KAS leg failed → refunds owed)
+// payouts against the daily limits (the router's ledger; limits.mjs)
+try {
+  for (const a of limitAlerts(spentOn(ledgerPath(), dayOf(Date.now())), limitsFromEnv())) alert(a.key, a.text);
+} catch (e) { alert("limits-unreadable", `🟠 payout limits could not be read — ${String(e.message).slice(0, 120)}`); }
+
+// KAS-leg failures (the buyer is not charged on these; see server.mjs)
 let failedCount = 0;
 try { failedCount = fs.readFileSync(FAILED, "utf8").trim().split("\n").filter(Boolean).length; } catch {}
 
-// previous state (de-dup)
-let last = { alerts: [], failedCount: 0 };
+// previous state
+let last = { keys: [], failedCount: 0 };
 try { last = JSON.parse(fs.readFileSync(STATE, "utf8")); } catch {}
 const newFails = failedCount - (last.failedCount || 0);
-if (newFails > 0) alerts.push(`🟠 ${newFails} new KAS-leg failure(s) — buyer NOT charged (settlement auto-cancelled); check the target gateway (router-failed-settlements.jsonl)`);
+// a new failure is its own event: its key carries the count, so each batch posts once
+if (newFails > 0) alert(`kas-leg-failures-${failedCount}`, `🟠 ${newFails} new KAS-leg failure(s) — buyer NOT charged (settlement auto-cancelled); check the target gateway (router-failed-settlements.jsonl)`);
 
-const key = alerts.slice().sort().join("|");
-const lastKey = (last.alerts || []).slice().sort().join("|");
-const changed = key !== lastKey || newFails > 0;
-
-if (changed) {
-  const msg = alerts.length ? "⚠️ **kaspa-x402-router**\n" + alerts.join("\n") : "✅ kaspa-x402-router recovered — all healthy";
+const { post, state } = decide(last, alerts, Date.now(), REPEAT_MS);
+if (post) {
+  const head = post === "reminder" ? "⚠️ **kaspa-x402-router** (still)" : "⚠️ **kaspa-x402-router**";
+  const msg = alerts.length ? head + "\n" + alerts.map((a) => a.text).join("\n") : "✅ kaspa-x402-router recovered — all healthy";
   if (WEBHOOK) {
     try { await fetch(WEBHOOK, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ content: msg }) }); }
     catch (e) { console.error("webhook post failed:", String(e).slice(0, 120)); }
@@ -56,7 +66,8 @@ if (changed) {
 } else {
   console.log(alerts.length ? `(unchanged) ${alerts.length} active alert(s)` : "all healthy");
 }
-fs.writeFileSync(STATE, JSON.stringify({ alerts, failedCount, ts: now }));
+// the failure keys are one-off events, not lasting conditions: do not carry them into the next run
+fs.writeFileSync(STATE, JSON.stringify({ keys: state.keys.filter((k) => !k.startsWith("kas-leg-failures-")), lastPost: state.lastPost, failedCount, ts: now }));
 
 // --- Bazaar listing watch: check the CDP catalog until we're indexed, then alert once. ---
 const BAZAAR_STATUS = `${HOME}/.k402/bazaar-status.json`;

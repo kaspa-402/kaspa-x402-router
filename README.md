@@ -19,12 +19,16 @@ It is **not an asset bridge.** Nothing is locked, minted, or custodied in a pool
 
 ## Status
 
-**Both directions are live and certified on Base mainnet.**
+**Runs on mainnet (Base and Kaspa) with real, small amounts. Experimental and not audited.** Both
+directions were certified end to end with real payments in July 2026. The router limits what it pays out
+per call and per day (see [Limits](#limits)), and that is the most it is built to put at risk. Do not
+route value through it that you could not afford to lose. Current state and plans:
+[`docs/MULTICHAIN.md`](docs/MULTICHAIN.md).
 
-- **Corridor #1 — inbound (Base → Kaspa):** live at **[router.kaspa-402.org](https://router.kaspa-402.org)**. Buyers pay USDC on Base (via the Coinbase CDP facilitator) and get results from Kaspa mainnet services, each with an on-chain settlement receipt. It is **discoverable on [agentic.market](https://agentic.market/services/router-kaspa-402-org)** (Coinbase's x402 marketplace), so agents can find and call it automatically.
+- **Corridor #1 — inbound (Base → Kaspa):** served at **[router.kaspa-402.org](https://router.kaspa-402.org)**. Buyers pay USDC on Base (via the Coinbase CDP facilitator) and get results from Kaspa mainnet services, each with an on-chain settlement receipt. It is **discoverable on [agentic.market](https://agentic.market/services/router-kaspa-402-org)** (Coinbase's x402 marketplace), so agents can find and call it automatically.
 - **Corridor #2 — outbound (Kaspa → Base):** certified end-to-end. A Kaspa agent holding only KAS pays a Kaspa x402 gateway, and the router pays the target Base x402 service in USDC on its behalf — result and KAS receipt flow back. The collected KAS lands in the same payee the rebalancer sweeps, so corridor #2 income offsets corridor #1's KAS spend. See [`docs/CORRIDOR2-RUNBOOK.md`](docs/CORRIDOR2-RUNBOOK.md).
 
-The KAS working float is **self-funding** (an auto-rebalancer recycles the payer↔payee loop), and health is on a dashboard panel. Not audited — see the disclaimer.
+The KAS working float is recycled by an auto-rebalancer (payer↔payee loop), and health is on a dashboard panel.
 
 ## How it works
 
@@ -45,9 +49,13 @@ npm install
 #   EVM_ADDRESS=0x...            # receiver wallet
 #   EVM_NETWORK=eip155:84532     # Base Sepolia
 #   MARGIN=0.20                  # router spread over the Kaspa cost (default 0.20)
+#   PRICE_SOURCES=kaspa-api,kraken,kucoin,mexc   # at least two (see Pricing)
+#   LIMIT_INBOUND_CALL_USD=0.50  LIMIT_INBOUND_DAY_USD=5      # see Limits
+#   LIMIT_OUTBOUND_CALL_USD=1.50 LIMIT_OUTBOUND_DAY_USD=3
 #   KX402=/path/to/kx402/src/kx402.mjs   KX402_CONFIG=/path/to/.env.mainnet
 
-npm start        # facilitator on :4402
+npm start        # router on :4402
+npm test         # pricing, limits, alert cadence (no network)
 
 # buyer (needs Base Sepolia USDC + a wallet key):
 node src/buyer.mjs "http://localhost:4402/call?service=exposure&address=kaspa:..."
@@ -61,7 +69,25 @@ Per-request FX pricing. The Base price for a call is computed from the target Ka
 price(USDC) = max(serviceUSD, 0.5 KAS × rate) × (1 + MARGIN)   # rounded up to the cent
 ```
 
-The `max()` accounts for the gateways' 0.5-KAS floor, so cheap services never sell below cost. `GET /` returns the live rate and the current price table.
+The `max()` accounts for the gateways' 0.5-KAS floor, so cheap services never sell below cost. `GET /` returns the live rate, its sources and the current price table.
+
+The rate comes from several sources (`PRICE_SOURCES`). A price is quoted only while at least two of them
+have answered within `PRICE_MAX_AGE_SEC` (default 180) and agree within `PRICE_MAX_SPREAD` (default 5 %);
+the highest of the agreeing sources is used. Otherwise `/call` answers 503 and nothing is charged. There
+is no built-in rate.
+
+## Limits
+
+The router limits what it pays out, per call and per UTC day, in USD:
+
+| Corridor | Paid out | Per call | Per day |
+|---|---|---|---|
+| inbound | KAS to a Kaspa gateway | `LIMIT_INBOUND_CALL_USD` (0.50) | `LIMIT_INBOUND_DAY_USD` (5) |
+| outbound | USDC to a Base service | `LIMIT_OUTBOUND_CALL_USD` (1.50) | `LIMIT_OUTBOUND_DAY_USD` (3) |
+
+Each payout is written to a ledger (`~/.k402/router-payouts.jsonl`, or `PAYOUT_LEDGER`) before it is made
+and counts whether or not it succeeds. An inbound call that would pass a limit is refused before the buyer
+is charged. The alerter posts at 80 % of a daily limit and at the limit.
 
 ## Roadmap
 
@@ -81,15 +107,17 @@ The `max()` accounts for the gateways' 0.5-KAS floor, so cheap services never se
 ## Layout
 
 - `src/server.mjs` — the router (corridor #1 `/call` + corridor #2 collect `/outbound`)
-- `src/pricing.mjs` — live KAS-USD rate + the FX price formula
+- `src/pricing.mjs` — KAS-USD rate from several sources + the FX price formula
+- `src/limits.mjs` — payout limits per call and per day, with their ledger
 - `src/rebalance.mjs` — KAS auto-rebalancer (sweeps payer↔payee; runs on a systemd timer)
-- `src/alert.mjs` — alerting: rebalancer stale/starved, float low, router down, failed settlements (set `ALERT_WEBHOOK`)
+- `src/alert.mjs` — alerting: rebalancer stale/starved, float low, router down, failed settlements, payout limits (set `ALERT_WEBHOOK`); posts on a change, every 6 hours while it lasts, and when it clears
 - `src/buyer.mjs` — a test client that pays and fetches (corridor #1)
 - `src/outbound.mjs` — corridor #2 outbound leg: pay a Base x402 service as a client
 - `src/echo-target.mjs` — a minimal Base x402 service used to test the outbound leg (Sepolia or, with CDP keys, mainnet)
 - `src/services.mjs` — whitelists: Kaspa gateways (each with its USD price) + Base targets
 - `docs/CORRIDOR2-RUNBOOK.md` — deploy + certify the outbound (Kaspa → Base) corridor
+- `docs/MULTICHAIN.md` — state of the live router, and the plan for more paying chains without more floats
 
 ## License
 
-MIT. Testnet/MVP — not audited, not for production value.
+MIT. Experimental software running on mainnet with small amounts: not audited, no warranty. See [Status](#status).

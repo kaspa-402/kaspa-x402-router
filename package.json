@@ -6,7 +6,8 @@
   "description": "Cross-chain x402 payment router: pay USDC on Base, consume Kaspa x402 services (settled in KAS via kx402).",
   "scripts": {
     "start": "node src/server.mjs",
-    "buyer": "node src/buyer.mjs"
+    "buyer": "node src/buyer.mjs",
+    "test": "node --test"
   },
   "license": "MIT",
   "dependencies": {

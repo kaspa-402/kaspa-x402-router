@@ -11,8 +11,9 @@ import { HTTPFacilitatorClient } from "@x402/core/server";
 import { declareDiscoveryExtension } from "@x402/extensions/bazaar";
 import { createFacilitatorConfig } from "@coinbase/x402";
 import { SERVICES, DEFAULT_USD, BASE_TARGETS, buildTargetUrl } from "./services.mjs";
-import { refreshRate, rateInfo, priceUsd } from "./pricing.mjs";
+import { refreshRate, rateInfo, rateState, costUsd, priceUsd, maxSompi } from "./pricing.mjs";
 import { payBaseService } from "./outbound.mjs";
+import { createLimiter, limitsFromEnv, ledgerPath, LimitExceeded } from "./limits.mjs";
 config({ path: process.env.ENV_FILE || ".env" });
 
 const { EVM_ADDRESS, EVM_NETWORK, FACILITATOR_URL, PORT, KX402, KX402_CONFIG, ROUTER_SECRET } = process.env;
@@ -31,6 +32,9 @@ const useCdp = !!(process.env.CDP_API_KEY_ID && process.env.CDP_API_KEY_SECRET);
 const facilitatorClient = new HTTPFacilitatorClient(useCdp ? createFacilitatorConfig() : { url: FACILITATOR_URL });
 const resourceServer = new x402ResourceServer(facilitatorClient).register(EVM_NETWORK, new ExactEvmScheme());
 
+// Payout limits per call and per UTC day, for each corridor (limits.mjs). Bad values stop the start.
+const limiter = createLimiter({ file: ledgerPath(), limits: limitsFromEnv() });
+
 const app = express();
 // Behind the Cloudflare tunnel (TLS terminated upstream), so trust X-Forwarded-Proto/Host — otherwise
 // the x402 resource URL is built as http:// and the CDP bazaar won't catalog it.
@@ -42,7 +46,9 @@ app.get("/", (_req, res) =>
     service: "kaspa-x402-router",
     corridor: "Base (USDC) → Kaspa (KAS)",
     pricing: { model: "max(serviceUSD, 0.5 KAS × rate) × (1 + margin)", ...rateInfo() },
-    prices: Object.fromEntries(Object.entries(SERVICES).map(([k, v]) => [k, priceUsd(v.usd)])),
+    // no prices while the rate is stale or its sources disagree: the router is not quoting then
+    prices: rateState().ok ? Object.fromEntries(Object.entries(SERVICES).map(([k, v]) => [k, priceUsd(v.usd)])) : null,
+    payoutLimits: limiter.status(),
     network: EVM_NETWORK,
     receiver: EVM_ADDRESS,
     usage: "GET /call?service=<id>&<params>  (pay USDC on Base, get the Kaspa service result)",
@@ -58,6 +64,20 @@ app.get("/health", (_req, res) => res.json({ ok: true }));
 //     canonical query-less /call a valid, crawlable x402 resource for discovery.
 app.get("/call", (req, res, next) => {
   const svc = req.query.service;
+  // No quote without a rate: a stale rate, or sources that disagree, stop every call before the gate.
+  const rate = rateState();
+  if (!rate.ok) {
+    res.set("retry-after", "60");
+    return res.status(503).json({ error: "not quoting: the KAS-USD rate is unavailable", detail: rate.reason });
+  }
+  // Nor a call the payout limits would refuse: say so before the buyer signs anything.
+  if (SERVICES[svc]) {
+    const over = limiter.check("inbound", costUsd(SERVICES[svc].usd));
+    if (over) {
+      if (over.kind === "day") res.set("retry-after", "3600");
+      return res.status(503).json({ error: `not available: the router's payout limit (per ${over.kind}) is reached` });
+    }
+  }
   if (!SERVICES[svc]) {
     const choices = Object.keys(SERVICES).join(", ");
     if (svc !== undefined) {
@@ -134,14 +154,23 @@ app.get("/call", async (req, res) => {
   const qs = new URLSearchParams(rest).toString();
   const targetUrl = qs ? `${svc.url}?${qs}` : svc.url;
   try {
-    const { result, settlement } = await payKaspaSerial(targetUrl);
+    // Checked again here, inside the queue's order: the pre-check ran before this buyer's turn. The
+    // payout is recorded before it is made, and kx402 is told the most KAS it may pay for it.
+    const cost = costUsd(svc.usd);
+    const cap = maxSompi(svc.usd);
+    const { result, settlement } = await payKaspaSerial(targetUrl, cap, () => limiter.reserve("inbound", cost, { service, maxSompi: String(cap) }));
     res.json({ ok: true, via: "kaspa-x402-router", target: targetUrl, kaspaSettlement: settlement, result });
   } catch (e) {
+    if (e instanceof LimitExceeded || e.name === "RateUnavailable") {
+      // Nothing was paid. A >=400 answer cancels the USDC settlement, so the buyer is not charged.
+      console.error("call refused before the KAS leg:", e.message);
+      return res.status(503).json({ ok: false, error: "not available right now — you were not charged", detail: e.name === "LimitExceeded" ? `payout limit (per ${e.kind})` : "KAS-USD rate unavailable" });
+    }
     // The x402 middleware settles the USDC AFTER the handler and CANCELS on a >=400 response (see
     // @x402/express: `if (res.statusCode >= 400) cancellationDispatcher.cancel()`), so returning 502
     // here means the buyer's USDC is never collected — no refund is owed (verified on mainnet: a failed
     // KAS leg left the buyer's balance unchanged). We log the failure for observability/alerting, not refunds.
-    logFailedSettlement({ service, target: targetUrl, priceUsd: priceUsd(svc.usd), error: String(e).slice(0, 300) });
+    logFailedSettlement({ service, target: targetUrl, error: String(e).slice(0, 300) });
     console.error("kaspa leg failed — USDC settlement auto-cancelled (buyer not charged):", String(e).slice(0, 300));
     res.status(502).json({ ok: false, error: "kaspa settlement failed — you were not charged" });
   }
@@ -175,6 +204,15 @@ app.get("/outbound", async (req, res) => {
     return res.status(400).json({ error: method === "POST" && bodyParam ? "invalid 'body' param (must be JSON)" : String(e.message) });
   }
   try {
+    // The router's own limits on what it pays out on Base, per call and per day. Recorded before paying.
+    limiter.reserve("outbound", t.usd, { target });
+  } catch (e) {
+    if (!(e instanceof LimitExceeded)) throw e;
+    // KAS was already collected upstream; nothing was paid on Base.
+    console.error("outbound refused (KAS already collected):", e.message);
+    return res.status(503).json({ ok: false, error: `router payout limit (per ${e.kind}) reached — base service not paid` });
+  }
+  try {
     // Cap the spend at the target's whitelisted price so a service can't overcharge the outbound payer.
     const base = await payBaseService(url, { method, body, maxUsd: t.usd });
     res.json({ ok: true, via: "kaspa-x402-router (outbound)", target: url, base });
@@ -188,8 +226,9 @@ app.get("/outbound", async (req, res) => {
 // Serialize KAS settlements: the payer spends a SINGLE UTXO, so concurrent calls would race to
 // double-spend it and all but one would fail. Requests queue and settle one at a time.
 let _kasQueue = Promise.resolve();
-function payKaspaSerial(url) {
-  const run = _kasQueue.then(() => payKaspa(url));
+// `before` runs at the call's turn, just before its payment (it records the payout, or throws).
+function payKaspaSerial(url, maxSompi, before) {
+  const run = _kasQueue.then(() => { before?.(); return payKaspa(url, maxSompi); });
   _kasQueue = run.then(() => {}, () => {}); // keep the chain alive regardless of outcome
   return run;
 }
@@ -207,9 +246,10 @@ function logFailedSettlement(rec) {
 
 // Shell out to kx402 (structured --json) to pay the Kaspa gateway; return { result, settlement }
 // where settlement is a verifiable receipt of the KAS leg (txid + amount + finality).
-function payKaspa(url) {
+// kx402 refuses an offer above `maxSompi` before it builds a transaction.
+function payKaspa(url, maxSompi) {
   return new Promise((resolve, reject) => {
-    const p = spawn(process.execPath, [KX402, "pay", url, "--json", "--config-file", KX402_CONFIG], { timeout: 180000 });
+    const p = spawn(process.execPath, [KX402, "pay", url, "--json", "--config-file", KX402_CONFIG, "--max", String(maxSompi)], { timeout: 180000 });
     let out = "", err = "";
     p.stdout.on("data", (d) => (out += d));
     p.stderr.on("data", (d) => (err += d));
@@ -240,7 +280,8 @@ function payKaspa(url) {
 
 await refreshRate();
 setInterval(refreshRate, 60_000).unref();
+if (!rateState().ok) console.error("starting without a usable KAS-USD rate — not quoting until one is available:", rateState().reason);
 
 app.listen(Number(PORT || 4402), () =>
-  console.log(`kaspa-x402-router on :${PORT || 4402}  (receiver ${EVM_ADDRESS} on ${EVM_NETWORK}; facilitator ${useCdp ? "CDP/mainnet" : "x402.org/testnet"}; KAS-USD ${rateInfo().kasUsd}, margin ${rateInfo().margin})`),
+  console.log(`kaspa-x402-router on :${PORT || 4402}  (receiver ${EVM_ADDRESS} on ${EVM_NETWORK}; facilitator ${useCdp ? "CDP/mainnet" : "x402.org/testnet"}; KAS-USD ${rateInfo().kasUsd}, margin ${rateInfo().margin}; payout limits ${JSON.stringify(limitsFromEnv())})`),
 );
