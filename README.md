@@ -53,6 +53,8 @@ npm install
 #   LIMIT_INBOUND_CALL_USD=0.50  LIMIT_INBOUND_DAY_USD=5      # see Limits
 #   LIMIT_OUTBOUND_CALL_USD=1.50 LIMIT_OUTBOUND_DAY_USD=3
 #   EXTRA_ACCEPTS=eip155:137=0x...,eip155:42161=0x...   # optional: also take USDC on Polygon / Arbitrum
+#   SERVICES_OFF=ask             # optional: services answered 503 with no payment asked
+#   READY_BASE_URL=https://...  READY_CHECKS=ask,ghost,chat?model=fast   # alerter: notify when a service is not ready for 15 min
 #   KX402=/path/to/kx402/src/kx402.mjs   KX402_CONFIG=/path/to/.env.mainnet
 
 npm start        # router on :4402
