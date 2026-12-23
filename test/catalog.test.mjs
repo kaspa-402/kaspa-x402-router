@@ -62,6 +62,9 @@ test("output examples are for known services and carry a real Kaspa payment", as
     assert.ok(!("summary" in (ex.result.assessment ?? {})), `${id}: no model-written summary`);
     // the example answer is the answer to the example input (catalogs ask for exactly this)
     const input = Object.values(exampleInputFor(SERVICE_INFO[id]))[0];
+    // no example is a risk report on anyone else's asset: a token example needs a token of ours
+    const OUR_TOKENS = []; // tickers of the operator's own tokens; none yet
+    if (id === "research") assert.ok(OUR_TOKENS.includes(ex.result.asset?.ticker), `research example is about ${ex.result.asset?.ticker}, not a token of ours`);
     const subject = { research: `krc20:${ex.result.asset?.ticker}`, ghost: ex.result.address, cluster: ex.result.seed, exposure: ex.result.address, redteam: input }[id];
     assert.equal(subject, input, `${id}: example output is not for the example input`);
   }

@@ -3,76 +3,9 @@
 // trace the two lists of counterparties (they name other people's addresses; the example keeps the
 // totals). Every address an example is ABOUT is the operator's own, and no
 // example names anyone else's address (the token report's deployer address is left out too). A service without an entry here
-// has no captured example yet and declares none.
+// has no captured example yet and declares none. No example is a risk report on anyone else's asset:
+// the token report gets an example only for a token of the operator's own (none yet).
 export const OUTPUT_EXAMPLES = {
-  "research": {
-    "ok": true,
-    "via": "kaspa-x402-router",
-    "service": "research",
-    "kaspaSettlement": {
-      "network": "kaspa:mainnet",
-      "txid": "6ca4232f155c1da0a6be0a527f250b38289157b3df5528d2fba267069b23b579",
-      "amountKas": 4.54916004,
-      "finality": "accepted",
-      "explorer": "https://explorer.kaspa.org/txs/6ca4232f155c1da0a6be0a527f250b38289157b3df5528d2fba267069b23b579"
-    },
-    "result": {
-      "asset": {
-        "standard": "KRC-20",
-        "ticker": "NACHO",
-        "createdAt": "2024-06-30T14:30:40.567000+00:00",
-        "rank": 1
-      },
-      "facts": {
-        "mint": {
-          "state": "finished",
-          "totalSupply": 287000000000,
-          "totalMinted": 287000000000,
-          "mintedPercent": 1,
-          "preMinted": 0
-        },
-        "holders": {
-          "count": 63297,
-          "sampled": 100,
-          "top1Pct": 24.89,
-          "top10Pct": 34.53,
-          "top50Pct": 48.83
-        },
-        "market": {
-          "priceUsd": 0.00027999,
-          "marketCapUsd": 1764923.8248,
-          "volume24hUsd": 641.8832875,
-          "volumeMcapPct": 0.04
-        }
-      },
-      "flags": [
-        {
-          "level": "amber",
-          "label": "Top 10 hold 34.53%",
-          "detail": "of total supply (top-100 sample)"
-        },
-        {
-          "level": "red",
-          "label": "Single wallet holds 24.89%",
-          "detail": "one holder can move the market"
-        },
-        {
-          "level": "amber",
-          "label": "Very thin volume (0.04% of mcap/24h)",
-          "detail": "low liquidity, hard to exit at size"
-        },
-        {
-          "level": "amber",
-          "label": "No audit link listed",
-          "detail": "no third-party audit referenced"
-        }
-      ],
-      "assessment": {
-        "riskLevel": "high"
-      },
-      "disclaimer": "On-chain risk analysis, not financial advice. A snapshot of on-chain facts, not a safety guarantee."
-    }
-  },
   "redteam": {
     "ok": true,
     "via": "kaspa-x402-router",
