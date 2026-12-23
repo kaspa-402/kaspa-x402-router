@@ -56,5 +56,13 @@ test("output examples are for known services and carry a real Kaspa payment", as
     assert.equal(ex.service, id);
     assert.match(ex.kaspaSettlement.txid, /^[0-9a-f]{64}$/);
     assert.ok(ex.result && !JSON.stringify(ex).includes("…"), `${id}: no placeholder`);
+    // no address but the operator's own: the example address, and the content bot's wallet
+    const OURS = ["kaspa:qpz2vgvlxhmyhmt22h538pjzmvvd52nuut80y5zulgpvyerlskvvwm7n4uk5a", "kaspa:qr0j5002l2kz9q2phmgk0p2ke2nxxelk3g9jf7yqdd5pwm26f4tyxmhw53c6e"];
+    for (const a of JSON.stringify(ex).match(/kaspa(?:test)?:[a-z0-9]{20,}/g) ?? []) assert.ok(OURS.includes(a), `${id}: names ${a}`);
+    assert.ok(!("summary" in (ex.result.assessment ?? {})), `${id}: no model-written summary`);
+    // the example answer is the answer to the example input (catalogs ask for exactly this)
+    const input = Object.values(exampleInputFor(SERVICE_INFO[id]))[0];
+    const subject = { research: `krc20:${ex.result.asset?.ticker}`, ghost: ex.result.address, cluster: ex.result.seed, exposure: ex.result.address, redteam: input }[id];
+    assert.equal(subject, input, `${id}: example output is not for the example input`);
   }
 });
