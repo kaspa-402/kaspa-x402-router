@@ -25,7 +25,7 @@ export const SERVICE_INFO = {
     title: "Kaspa address traceability report",
     description: "How traceable a Kaspa address is: other addresses provably controlled by the same owner (found from inputs spent together), its counterparties, its on-chain footprint, and a low / moderate / high exposure score with a written reading.",
     tags: ["kaspa", "forensics", "privacy", "address-analysis"],
-    params: { address: { description: "A kaspa: address", example: KASPA_ADDRESS, required: true } },
+    params: { address: { description: "A kaspa: address", example: "kaspa:qr0j5002l2kz9q2phmgk0p2ke2nxxelk3g9jf7yqdd5pwm26f4tyxmhw53c6e", required: true } },
     result: "Linked addresses, counterparty and footprint figures, an exposure level and a written reading",
   },
   cluster: {

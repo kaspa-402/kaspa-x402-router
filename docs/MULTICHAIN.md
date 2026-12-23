@@ -713,3 +713,15 @@ payee wallet.
 4. **The written summaries are not reliable.** The `ghost` summary contradicted its own figures
    (inflow stated as 3,685 KAS where the figures say 109.5; a net inflow described as a loss). The
    examples in this repository leave the model-written summary out.
+
+### Later on 2026-12-23
+
+- PR #2 merged as `aa51144`; **not yet deployed** to the live router.
+- The live `kx402` checkout was moved to `728f804` (multi-coin funding, node fallback) at 01:05 UTC;
+  three build-only dry runs from the router's payer succeeded afterwards.
+- `exposure` retried once on the operator's own, quieter address: transaction
+  `373adebdd5d313f21cc10b4db53ee122766c645407f414942e075435dc8225ce`, 4.56685024 KAS, output captured.
+- Output examples now exist for research, redteam, ghost, cluster and exposure
+  (`src/output-examples.mjs`). Each is the answer to the example input the catalog shows, is about an
+  address of the operator's own, names nobody else's address, and carries no model-written summary.
+  Missing: `ask` (its backend is down) and `reserve` (no covenant address chosen).

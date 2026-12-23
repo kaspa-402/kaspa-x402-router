@@ -10,6 +10,10 @@ what is open.
   includes the operator's own calls (tests, the router's payments, the content bot). This holds for
   this repository's README and documents, the site, posts, and catalog descriptions. Where a number is
   wanted, use payments from outside buyers that can be shown on chain, and say what the number counts.
+- **Examples and other people's addresses (owner, 2026-12-23):** never publish output about an address
+  that is not the operator's own. Output examples (`src/output-examples.mjs`) are real answers about
+  the operator's addresses, name no one else's address, and carry no model-written summary;
+  `test/catalog.test.mjs` checks this.
 - **Nothing is deployed and nothing on mainnet changes without the owner's go.** The live router runs
   from a checkout of `main`; a change there is a deploy. Work on a branch in a separate worktree.
 - **This repository is public.** No keys, webhook URLs, LAN addresses, host names or machine-specific
