@@ -1,10 +1,12 @@
 // Alerting hook for the kaspa-x402-router. Watches the rebalancer status file, the router /health,
-// and the failed-settlement log; notifies on a change (and on recovery), de-duped so it doesn't spam.
+// the failed-settlement log and the services' readiness (ready-watch.mjs); notifies on a change (and
+// on recovery), de-duped so it doesn't spam.
 // Set ALERT_WEBHOOK in .env.mainnet (a Discord webhook or any endpoint that accepts {content}).
 import { config } from "dotenv";
 import fs from "node:fs";
 import { decide } from "./alert-state.mjs";
 import { limitsFromEnv, ledgerPath, spentOn, dayOf, limitAlerts } from "./limits.mjs";
+import { readyChecks, probeReady, notReadySince, readyAlerts } from "./ready-watch.mjs";
 config({ path: process.env.ENV_FILE || ".env.mainnet" });
 
 const HOME = process.env.HOME;
@@ -50,6 +52,17 @@ try { failedCount = fs.readFileSync(FAILED, "utf8").trim().split("\n").filter(Bo
 let last = { keys: [], failedCount: 0 };
 try { last = JSON.parse(fs.readFileSync(STATE, "utf8")); } catch {}
 const newFails = failedCount - (last.failedCount || 0);
+
+// services that have been not ready for too long (READY_BASE_URL / READY_CHECKS; none set = not watched)
+let readySince = {};
+try {
+  const watch = readyChecks();
+  if (watch.checks.length) {
+    const results = await probeReady(watch.base, watch.checks);
+    readySince = notReadySince(last.readySince, results, Date.now());
+    for (const a of readyAlerts(readySince, results, Date.now(), watch.afterMs)) alert(a.key, a.text);
+  }
+} catch (e) { alert("ready-watch-failed", `🟠 the readiness watch could not run — ${String(e.message).slice(0, 120)}`); }
 // a new failure is its own event: its key carries the count, so each batch posts once
 if (newFails > 0) alert(`kas-leg-failures-${failedCount}`, `🟠 ${newFails} new KAS-leg failure(s) — buyer NOT charged (settlement auto-cancelled); check the target gateway (router-failed-settlements.jsonl)`);
 
@@ -67,7 +80,7 @@ if (post) {
   console.log(alerts.length ? `(unchanged) ${alerts.length} active alert(s)` : "all healthy");
 }
 // the failure keys are one-off events, not lasting conditions: do not carry them into the next run
-fs.writeFileSync(STATE, JSON.stringify({ keys: state.keys.filter((k) => !k.startsWith("kas-leg-failures-")), lastPost: state.lastPost, failedCount, ts: now }));
+fs.writeFileSync(STATE, JSON.stringify({ keys: state.keys.filter((k) => !k.startsWith("kas-leg-failures-")), lastPost: state.lastPost, failedCount, readySince, ts: now }));
 
 // --- Bazaar listing watch: check the CDP catalog until we're indexed, then alert once. ---
 const BAZAAR_STATUS = `${HOME}/.k402/bazaar-status.json`;
