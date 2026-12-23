@@ -15,8 +15,9 @@ import { refreshRate, rateInfo, rateState, costUsd, priceUsd, maxSompi } from ".
 import { payBaseService } from "./outbound.mjs";
 import { createLimiter, limitsFromEnv, ledgerPath, LimitExceeded } from "./limits.mjs";
 import { acceptsFromEnv, networkName } from "./accepts.mjs";
-import { SERVICE_INFO, RESPONSE_SCHEMA, inputSchemaFor, exampleInputFor, missingParams, openapiDocument, llmsTxt } from "./catalog.mjs";
+import { SERVICE_INFO, inputSchemaFor, exampleInputFor, missingParams, openapiDocument, llmsTxt } from "./catalog.mjs";
 import { requestLogger } from "./request-log.mjs";
+import { OUTPUT_EXAMPLES } from "./output-examples.mjs";
 config({ path: process.env.ENV_FILE || ".env" });
 
 const { EVM_ADDRESS, EVM_NETWORK, FACILITATOR_URL, PORT, KX402, KX402_CONFIG, ROUTER_SECRET } = process.env;
@@ -165,7 +166,8 @@ for (const [id, info] of Object.entries(SERVICE_INFO)) {
         method: "GET",
         input: exampleInputFor(info),
         inputSchema: inputSchemaFor(info),
-        output: { schema: RESPONSE_SCHEMA(info) },
+        // only a real, captured answer is declared as the example (output-examples.mjs)
+        ...(OUTPUT_EXAMPLES[id] ? { output: { example: OUTPUT_EXAMPLES[id] } } : {}),
       }),
     },
   };

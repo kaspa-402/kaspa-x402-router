@@ -46,15 +46,15 @@ export const SERVICE_INFO = {
     title: "Kaspa covenant script review",
     description: "Review of a Kaspa covenant script: disassembles it and flags known mistakes (no check of the outputs, constants baked in where a covenant id should be read, storage-mass and size limits, and others), each with a severity. A linter, not an audit: it gives no verdict that a script is safe.",
     tags: ["kaspa", "covenants", "script-analysis", "developer-tools"],
-    params: { scriptHex: { description: "The covenant script, hex-encoded", example: "20aa…ac", required: true } },
+    params: { scriptHex: { description: "The covenant script, hex-encoded", example: "51", required: true } },
     result: "The disassembly and a list of findings with severities",
   },
   reserve: {
     title: "Kaspa covenant reserve statement",
-    description: "A point-in-time statement of the KAS held at a Kaspa covenant address, as a signed attestation that can be checked independently. It states reserves at that moment, not solvency.",
+    description: "A point-in-time statement of the KAS locked at a Kaspa covenant address: the coins found there, their sum, and the covenant ids where the chain shows them, stamped with the service's signature and with the steps to check it yourself. It states what the script controls at that moment, not solvency, and does not interpret the covenant's rules.",
     tags: ["kaspa", "covenants", "attestation", "proof-of-reserve"],
     params: { covenantAddress: { description: "The covenant's kaspa: address", example: KASPA_ADDRESS, required: true } },
-    result: "The balance found, the block it was read at, and the signed statement",
+    result: "The coins found and their sum, covenant ids where shown, the service's signature and how to verify the statement",
   },
 };
 

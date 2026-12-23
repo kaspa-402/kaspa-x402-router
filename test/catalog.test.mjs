@@ -48,3 +48,13 @@ test("openapi and llms.txt leave out a service without a price", () => {
   assert.match(txt, /https:\/\/example\.org\/call\/ask/);
   assert.doesNotMatch(txt, /call\/research/);
 });
+
+test("output examples are for known services and carry a real Kaspa payment", async () => {
+  const { OUTPUT_EXAMPLES } = await import("../src/output-examples.mjs");
+  for (const [id, ex] of Object.entries(OUTPUT_EXAMPLES)) {
+    assert.ok(SERVICE_INFO[id], id);
+    assert.equal(ex.service, id);
+    assert.match(ex.kaspaSettlement.txid, /^[0-9a-f]{64}$/);
+    assert.ok(ex.result && !JSON.stringify(ex).includes("…"), `${id}: no placeholder`);
+  }
+});
