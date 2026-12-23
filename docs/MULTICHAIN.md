@@ -621,8 +621,21 @@ and can pay the gateways directly without the router.
 7. Only then spend on reach: lists, posts, the seed bot's links pointing at a service a reader can pay
    for from Base.
 
-Steps 3, 4 and 6 are code on this router and can be written on a branch. Step 2 spends about a dollar
-on mainnet and needs the owner's go.
+**Written (branch `feat/discovery`, owner's go of 2026-12-22, not deployed):**
+
+- Step 3: `GET /call/<service>` is a resource of its own for each of the seven services, with a
+  description of what the buyer gets, its parameter, and its own price (`src/catalog.mjs`). An unpaid
+  probe gets its 402 without any parameter; a paid call with the parameter missing is refused before
+  any KAS is paid, and the buyer is not charged. `/call?service=` still works and no longer declares
+  the discovery extension.
+- Step 4: `/openapi.json` in the form x402scan registers from, and `/llms.txt`.
+- Step 6: a request log (`src/request-log.mjs`): time, service, status, paid or not, network. Nothing
+  about the caller and none of the request's input.
+- **Missing: an output example per service.** The discovery extension carries an output only as an
+  example, and an invented one is what was wrong before. Real ones come from the first paid call of
+  each service.
+
+Step 2 (about a dollar on mainnet) has the owner's go, after the deploy.
 
 ---
 
@@ -632,3 +645,71 @@ The seed bot paid the gateways from the router's payer wallet. Since 2026-12-22 
 `kaspa:qr0j5002l2kz9q2phmgk0p2ke2nxxelk3g9jf7yqdd5pwm26f4tyxmhw53c6e`, so the router's float is the
 router's alone and the bot's payments can be told apart on chain. The wallet is empty until the owner
 funds it; the bot does not pay until then.
+
+---
+
+## 12. Record, 2026-12-23
+
+### Deploy (00:32 UTC)
+
+PR #1 merged as `b995800`; the live checkout moved to it, the router was restarted and the rebalance
+timer started. After the restart: `/health` 200; quoting from four sources; Base only; limits at their
+defaults; rebalancer `healthy` (one payer coin). The alerter ran eight times in the next 22 minutes and
+posted nothing; before the deploy it posted on every run.
+
+### Polygon and Arbitrum certified (00:56 UTC)
+
+A copy of the deployed router on a spare port, with `EXTRA_ACCEPTS` set, was paid once on each chain
+by the test buyer for `research` ($0.12). Both remain **off** on the live router.
+
+| Chain | USDC settlement | Arrived at `0x338b…eF43` | KAS leg |
+|---|---|---|---|
+| Polygon | `0x3e6bc3a8c7e3e79e177edeaf4e2294c3a39b6a719e0ccc717c7de042a0eba7f3` | 0.12 USDC | `6ca4232f155c1da0a6be0a527f250b38289157b3df5528d2fba267069b23b579` |
+| Arbitrum | `0x37911ce368bd0547a45d01d5cc256841790cf444c1ea50900f8ba1f5d5a22996` | 0.12 USDC | `10255f7f326100d87f10ff886a350cf5a855faf99cb3d2b9d74004e439e777c1` |
+
+**Side effect, not intended:** these payments echoed the discovery extension, and the Bazaar now
+lists `https://router.kaspa-402.org/call` under the Base receiver (one entry, the old description,
+last updated at the time of the second payment). It answers the open question of §10: a payment that
+echoes the extension is what catalogs a resource. The listing payments proper were meant to wait for
+the per-service resources.
+
+### `kx402` multi-coin, proven on mainnet (00:55 UTC)
+
+From a test wallet holding one coin of 3 KAS and five of 1.4 KAS, with `kx402` at `728f804`:
+
+| | Payment 1 (`ask`) | Payment 2 (`research`) |
+|---|---|---|
+| Transaction | `2a5e3b20e1da89013a9e4179d2bd1f8a4c952b32191ee0da356905eadf6c8bc2` | `ec83eda933c92c6b17fac0c38103da6b3d37507ae1aa9f7341cb9361dfacc394` |
+| Paid | 1.36474801 KAS | 4.54916004 KAS |
+| Coins spent | 1 (3 KAS) | 4 (1.61525199 + 3 × 1.4 KAS) |
+| Fee | 0.02 KAS | 0.02 KAS (mass 5,390) |
+| Change | output 1, 1.61525199 KAS | output 1, 1.24609195 KAS |
+| Gateway | payment accepted; **the `ask` backend answered 502** | 200, settled, result returned |
+
+The `spent` and `change` lists in each result match the chain. Payment 2 spent payment 1's change
+coin, as listed.
+
+### Output examples: one direct KAS call per service, from the router's payer
+
+| Service | Transaction | KAS | Result |
+|---|---|---|---|
+| exposure | `d6b1e07d992a1355617fabddafb1e4a28109f9e72d30c6ac2cddd4e234615944` | 4.54916004 | **paid, no output: backend timed out** |
+| ghost | `cbcff01a2eecb66d54a0d5579868e9b9c5ec12d1bee36142a7732006c0bc0577` | 4.54916004 | output captured |
+| redteam | `e407f1435b854c9047633902af6e607e36319a7c5f37fd7d64833c0408ce9038` | 9.09832009 | output captured; in `src/output-examples.mjs` |
+| cluster | `a8e2b978e84dc6c15ef7f4841980605d92559c95ddd5c8d0b239132f80e0e642` | 6.82374006 | output captured (a one-member cluster) |
+| reserve | — | — | not called: no covenant address chosen for the example |
+
+`research` has its example from the certification above. All of this KAS went to the operator's own
+payee wallet.
+
+### Found on the way
+
+1. **`ask` is down:** its backend answers 502 after the payment is accepted. Through the router the
+   buyer is not charged, but nobody is served.
+2. **`exposure` timed out** (55 s) on a busy address, after payment.
+3. **The live `kx402` hung three times in a row** on a node that does not answer (four minutes each,
+   nothing broadcast). The fix is in `feat/multi-coin-funding`; the live checkout is unchanged. Until
+   it moves, a buyer's call can end in a 502 after three minutes (not charged).
+4. **The written summaries are not reliable.** The `ghost` summary contradicted its own figures
+   (inflow stated as 3,685 KAS where the figures say 109.5; a net inflow described as a loss). The
+   examples in this repository leave the model-written summary out.

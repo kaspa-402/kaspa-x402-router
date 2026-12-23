@@ -15,6 +15,9 @@ import { refreshRate, rateInfo, rateState, costUsd, priceUsd, maxSompi } from ".
 import { payBaseService } from "./outbound.mjs";
 import { createLimiter, limitsFromEnv, ledgerPath, LimitExceeded } from "./limits.mjs";
 import { acceptsFromEnv, networkName } from "./accepts.mjs";
+import { SERVICE_INFO, inputSchemaFor, exampleInputFor, missingParams, openapiDocument, llmsTxt } from "./catalog.mjs";
+import { requestLogger } from "./request-log.mjs";
+import { OUTPUT_EXAMPLES } from "./output-examples.mjs";
 config({ path: process.env.ENV_FILE || ".env" });
 
 const { EVM_ADDRESS, EVM_NETWORK, FACILITATOR_URL, PORT, KX402, KX402_CONFIG, ROUTER_SECRET } = process.env;
@@ -45,6 +48,9 @@ const app = express();
 // the x402 resource URL is built as http:// and the CDP bazaar won't catalog it.
 app.set("trust proxy", true);
 
+// One line per request to the paid routes and the discovery files; nothing about the caller is kept.
+app.use(requestLogger({ services: SERVICES }));
+
 // --- unpaid routes ---
 app.get("/", (_req, res) =>
   res.json({
@@ -57,108 +63,128 @@ app.get("/", (_req, res) =>
     network: EVM_NETWORK,
     receiver: EVM_ADDRESS,
     accepts: ACCEPTS.map((a) => ({ network: a.network, name: networkName(a.network), asset: "USDC", receiver: a.payTo })),
-    usage: `GET /call?service=<id>&<params>  (pay USDC on ${PAY_ON}, get the Kaspa service result)`,
+    services: Object.fromEntries(Object.entries(SERVICE_INFO).filter(([k]) => SERVICES[k]).map(([k, v]) => [k, { url: `${BASE_URL}/call/${k}`, title: v.title, params: Object.keys(v.params) }])),
+    usage: `GET /call/<service>?<param>=<value>  (pay USDC on ${PAY_ON}, get the Kaspa service result); see /openapi.json`,
   }),
 );
 app.get("/health", (_req, res) => res.json({ ok: true }));
 
-// Pre-check /call BEFORE the payment gate. The buyer's payment rides in the X-PAYMENT header, so we
-// can tell a discovery probe (no header) from a real paid call and never settle one we can't fulfill:
-//   • present-but-unknown service (a typo) → clean 400 (and, if paid, before the gate settles)
-//   • service entirely absent + PAID       → 400 before the gate settles (never charge for nothing)
-//   • service entirely absent + UNPAID     → fall through so the 402 gate answers — this makes the
-//     canonical query-less /call a valid, crawlable x402 resource for discovery.
-app.get("/call", (req, res, next) => {
-  const svc = req.query.service;
-  // No quote without a rate: a stale rate, or sources that disagree, stop every call before the gate.
+const BASE_URL = (process.env.ROUTER_BASE_URL || "https://router.kaspa-402.org").replace(/\/+$/, "");
+const currentPrices = () => Object.fromEntries(Object.keys(SERVICE_INFO).filter((k) => SERVICES[k]).map((k) => [k, priceUsd(SERVICES[k].usd)]));
+const hasPayment = (req) => !!(req.get("payment-signature") || req.get("x-payment"));
+
+// --- discovery files (free) ---
+app.get("/openapi.json", (_req, res) => {
+  if (!rateState().ok) return res.status(503).json({ error: "not quoting: the KAS-USD rate is unavailable" });
+  res.json(openapiDocument({ baseUrl: BASE_URL, prices: currentPrices(), payOn: PAY_ON }));
+});
+app.get("/llms.txt", (_req, res) => {
+  if (!rateState().ok) return res.status(503).type("text/plain").send("not quoting: the KAS-USD rate is unavailable\n");
+  res.type("text/plain").send(llmsTxt({ baseUrl: BASE_URL, prices: currentPrices(), payOn: PAY_ON }));
+});
+
+// Checks BEFORE the payment gate, for a known service: no quote without a rate (a stale rate, or
+// sources that disagree, stop every call), and no call the payout limits would refuse — said before
+// the buyer signs anything. Returns true when it has answered.
+function refusedBeforeGate(svc, res) {
   const rate = rateState();
   if (!rate.ok) {
     res.set("retry-after", "60");
-    return res.status(503).json({ error: "not quoting: the KAS-USD rate is unavailable", detail: rate.reason });
+    res.status(503).json({ error: "not quoting: the KAS-USD rate is unavailable", detail: rate.reason });
+    return true;
   }
-  // Nor a call the payout limits would refuse: say so before the buyer signs anything.
-  if (SERVICES[svc]) {
-    const over = limiter.check("inbound", costUsd(SERVICES[svc].usd));
-    if (over) {
-      if (over.kind === "day") res.set("retry-after", "3600");
-      return res.status(503).json({ error: `not available: the router's payout limit (per ${over.kind}) is reached` });
-    }
+  const over = limiter.check("inbound", costUsd(svc.usd));
+  if (over) {
+    if (over.kind === "day") res.set("retry-after", "3600");
+    res.status(503).json({ error: `not available: the router's payout limit (per ${over.kind}) is reached` });
+    return true;
   }
-  if (!SERVICES[svc]) {
+  return false;
+}
+
+// One resource per service: /call/<service>. An unknown service is a 404. Parameters are NOT
+// checked here: an unpaid probe must reach the gate and get its 402 (catalog crawlers probe without
+// input). A paid call with a parameter missing is refused in the handler, before any KAS is paid,
+// and a >=400 answer cancels the USDC settlement.
+app.get("/call/:service", (req, res, next) => {
+  const svc = SERVICES[req.params.service];
+  if (!svc || !SERVICE_INFO[req.params.service]) {
+    return res.status(404).json({ error: `unknown service '${req.params.service}'; choose one of: ${Object.keys(SERVICE_INFO).join(", ")}` });
+  }
+  if (refusedBeforeGate(svc, res)) return;
+  next();
+});
+
+// The older form, /call?service=<id>, still works. The buyer's payment rides in a header, so a
+// discovery probe (no header) can be told from a paid call, and one we can't fulfil is never settled:
+//   • present-but-unknown service (a typo) → clean 400 (and, if paid, before the gate settles)
+//   • service entirely absent + PAID       → 400 before the gate settles (never charge for nothing)
+//   • service entirely absent + UNPAID     → fall through so the 402 gate answers.
+app.get("/call", (req, res, next) => {
+  const svc = req.query.service;
+  if (!rateState().ok) return void refusedBeforeGate({ usd: DEFAULT_USD }, res);
+  if (SERVICES[svc]) { if (refusedBeforeGate(SERVICES[svc], res)) return; }
+  else {
     const choices = Object.keys(SERVICES).join(", ");
-    if (svc !== undefined) {
-      return res.status(400).json({ error: `unknown service '${svc}'; choose one of: ${choices}` });
-    }
-    if (req.get("x-payment")) {
-      return res.status(400).json({ error: `no service specified; choose one of: ${choices}` });
-    }
-    // unpaid + no service → discovery probe: let the payment gate respond with a 402.
+    if (svc !== undefined) return res.status(400).json({ error: `unknown service '${svc}'; choose one of: ${choices}` });
+    if (hasPayment(req)) return res.status(400).json({ error: `no service specified; choose one of: ${choices}` });
   }
   next();
 });
 
-// --- paid proxy route (USDC on Base gates it) ---
-app.use(
-  paymentMiddleware(
-    {
-      "GET /call": {
-        // The same USD price on every network the router accepts; the buyer picks one.
-        accepts: ACCEPTS.map((a) => ({
-          scheme: "exact",
-          // FX pricing: charge the Kaspa service's cost (in USDC at the live rate) + margin, per service.
-          // (Unknown services are rejected by the pre-check below, before this runs — so svc is valid here.)
-          price: (context) => priceUsd(SERVICES[context.adapter.getQueryParam?.("service")]?.usd ?? DEFAULT_USD),
-          network: a.network,
-          payTo: a.payTo,
-        })),
-        // Canonical, query-less resource URL + a searchable name/tags so CDP catalogs ONE stable entry
-        // (not a distinct resource per query string). These are metadata only — not part of the signed
-        // EIP-3009 authorization — so settlement is unaffected.
-        resource: RESOURCE_URL,
-        serviceName: "Kaspa x402 Router",
-        tags: ["kaspa", "cross-chain", "usdc", "base", "router"],
-        description: `Pay USDC on ${PAY_ON}; the router pays the target Kaspa x402 service in KAS and returns its result + a settlement receipt. Price = Kaspa cost × live FX + margin.`,
-        mimeType: "application/json",
-        // Bazaar discovery: describe how to call /call so facilitators/agents can catalog + invoke it.
-        extensions: {
-          ...declareDiscoveryExtension({
-            method: "GET",
-            input: { service: "exposure", address: "kaspa:qpz2vgvlxhmyhmt22h538pjzmvvd52nuut80y5zulgpvyerlskvvwm7n4uk5a" },
-            inputSchema: {
-              type: "object",
-              properties: {
-                service: { type: "string", enum: Object.keys(SERVICES), description: "Kaspa service to invoke" },
-                address: { type: "string", description: "kaspa: address — exposure, cluster, reserve (covenantAddress), or ghost target" },
-                q: { type: "string", description: "question — ask (Kaspa-expert RAG)" },
-                asset: { type: "string", description: "krc20:TICKER or krc721:NAME — research" },
-                scriptHex: { type: "string", description: "covenant script hex — redteam" },
-                covenantAddress: { type: "string", description: "covenant address — reserve" },
-                target: { type: "string", description: "kaspa: address or txid — ghost (fund trace)" },
-              },
-              required: ["service"],
-            },
-            output: {
-              example: {
-                ok: true, via: "kaspa-x402-router",
-                kaspaSettlement: { network: "kaspa:mainnet", txid: "25f02ff4…", amountKas: 1.06, finality: "accepted", explorer: "https://explorer.kaspa.org/txs/…" },
-                result: { "…": "service-specific payload (e.g. exposure score, entity cluster, covenant findings)" },
-              },
-            },
-          }),
-        },
-      },
+// --- paid routes (USDC gates them) ---
+// The same USD price on every network the router accepts; the buyer picks one.
+const acceptsAt = (price) => ACCEPTS.map((a) => ({ scheme: "exact", price, network: a.network, payTo: a.payTo }));
+const routes = {
+  // Older form: one resource for every service, priced by the `service` parameter. Kept for existing
+  // callers; it declares no discovery extension, so catalogs index the per-service resources below.
+  "GET /call": {
+    // (Unknown services are rejected by the pre-check above, before this runs — so svc is valid here.)
+    accepts: acceptsAt((context) => priceUsd(SERVICES[context.adapter.getQueryParam?.("service")]?.usd ?? DEFAULT_USD)),
+    resource: RESOURCE_URL,
+    serviceName: "Kaspa x402 Router",
+    tags: ["kaspa", "cross-chain", "usdc", "router"],
+    description: `Any of the router's Kaspa services, chosen with ?service=<id>. Pay USDC on ${PAY_ON}; the router pays the Kaspa service in KAS and returns its result with a receipt. Prefer the per-service resources at /call/<service>.`,
+    mimeType: "application/json",
+  },
+};
+for (const [id, info] of Object.entries(SERVICE_INFO)) {
+  if (!SERVICES[id]) continue;
+  routes[`GET /call/${id}`] = {
+    // FX pricing: the Kaspa service's cost in USDC at the live rate, plus the margin.
+    accepts: acceptsAt(() => priceUsd(SERVICES[id].usd)),
+    // A fixed, query-less resource URL: every payment for this service echoes the same resource, so a
+    // catalog holds one entry per service. Metadata only — not part of the signed authorization.
+    resource: `${BASE_URL}/call/${id}`,
+    serviceName: info.title,
+    tags: info.tags,
+    description: `${info.description} Paid per call in USDC on ${PAY_ON}; you are charged only when the service answers.`,
+    mimeType: "application/json",
+    // Bazaar discovery: how to call it and what comes back, so facilitators and agents can catalog it.
+    extensions: {
+      ...declareDiscoveryExtension({
+        method: "GET",
+        input: exampleInputFor(info),
+        inputSchema: inputSchemaFor(info),
+        // only a real, captured answer is declared as the example (output-examples.mjs)
+        ...(OUTPUT_EXAMPLES[id] ? { output: { example: OUTPUT_EXAMPLES[id] } } : {}),
+      }),
     },
-    resourceServer,
-  ),
-);
+  };
+}
+app.use(paymentMiddleware(routes, resourceServer));
 
-app.get("/call", async (req, res) => {
-  const { service, ...rest } = req.query;
+async function handleCall(service, params, res) {
   const svc = SERVICES[service];
   if (!svc) {
     return res.status(400).json({ error: `unknown service '${service}'; choose one of: ${Object.keys(SERVICES).join(", ")}` });
   }
-  const qs = new URLSearchParams(rest).toString();
+  // A call that cannot be served as asked is refused before any KAS is paid; the buyer is not charged.
+  const missing = SERVICE_INFO[service] ? missingParams(SERVICE_INFO[service], params) : [];
+  if (missing.length) {
+    return res.status(400).json({ ok: false, error: `missing parameter: ${missing.join(", ")} — you were not charged` });
+  }
+  const qs = new URLSearchParams(params).toString();
   const targetUrl = qs ? `${svc.url}?${qs}` : svc.url;
   try {
     // Checked again here, inside the queue's order: the pre-check ran before this buyer's turn. The
@@ -166,7 +192,7 @@ app.get("/call", async (req, res) => {
     const cost = costUsd(svc.usd);
     const cap = maxSompi(svc.usd);
     const { result, settlement } = await payKaspaSerial(targetUrl, cap, () => limiter.reserve("inbound", cost, { service, maxSompi: String(cap) }));
-    res.json({ ok: true, via: "kaspa-x402-router", target: targetUrl, kaspaSettlement: settlement, result });
+    res.json({ ok: true, via: "kaspa-x402-router", service, kaspaSettlement: settlement, result });
   } catch (e) {
     if (e instanceof LimitExceeded || e.name === "RateUnavailable") {
       // Nothing was paid. A >=400 answer cancels the USDC settlement, so the buyer is not charged.
@@ -177,11 +203,14 @@ app.get("/call", async (req, res) => {
     // @x402/express: `if (res.statusCode >= 400) cancellationDispatcher.cancel()`), so returning 502
     // here means the buyer's USDC is never collected — no refund is owed (verified on mainnet: a failed
     // KAS leg left the buyer's balance unchanged). We log the failure for observability/alerting, not refunds.
-    logFailedSettlement({ service, target: targetUrl, error: String(e).slice(0, 300) });
+    logFailedSettlement({ service, target: svc.url, error: String(e).slice(0, 300) });
     console.error("kaspa leg failed — USDC settlement auto-cancelled (buyer not charged):", String(e).slice(0, 300));
     res.status(502).json({ ok: false, error: "kaspa settlement failed — you were not charged" });
   }
-});
+}
+
+app.get("/call/:service", (req, res) => handleCall(req.params.service, req.query, res));
+app.get("/call", (req, res) => { const { service, ...rest } = req.query; return handleCall(service, rest, res); });
 
 // Corridor #2 collect-side backend: a Kaspa x402 gateway collects the KAS, then calls this
 // (secret-gated) to have the router pay the target Base x402 service and return its result.

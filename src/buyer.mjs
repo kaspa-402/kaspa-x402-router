@@ -12,13 +12,17 @@ const RPC = process.env.EVM_RPC_URL || "https://sepolia.base.org";
 const pk = fs.readFileSync(KEYF, "utf8").trim();
 const account = privateKeyToAccount(pk);
 
+// BUYER_NETWORK (e.g. eip155:137) pays on that network only, when a service offers several;
+// without it the client takes the first offer it can pay.
+const NETWORK = process.env.BUYER_NETWORK || "eip155:*";
 const client = new x402Client();
-client.register("eip155:*", new ExactEvmScheme(account, { rpcUrl: RPC }));
+client.register(NETWORK, new ExactEvmScheme(account, { rpcUrl: RPC }));
 
 const url = process.argv[2];
 if (!url) {
   console.log("buyer wallet :", account.address);
   console.log("rpc          :", RPC);
+  console.log("network      :", NETWORK);
   console.log("(dry run — pass a facilitator URL to actually pay)");
   process.exit(0);
 }
@@ -29,4 +33,6 @@ const res = await fetchWithPayment(url, { method: "GET" });
 const ct = res.headers.get("content-type") || "";
 const body = ct.includes("application/json") ? await res.json() : await res.text();
 console.log("status:", res.status);
+const receipt = res.headers.get("payment-response") || res.headers.get("x-payment-response");
+if (receipt) { try { console.log("settled:", JSON.stringify(JSON.parse(Buffer.from(receipt, "base64").toString("utf8")))); } catch { /* not decodable */ } }
 console.log("body  :", typeof body === "string" ? body : JSON.stringify(body, null, 2));
