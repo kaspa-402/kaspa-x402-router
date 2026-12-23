@@ -14,6 +14,11 @@ what is open.
   that is not the operator's own. Output examples (`src/output-examples.mjs`) are real answers about
   the operator's addresses, name no one else's address, and carry no model-written summary;
   `test/catalog.test.mjs` checks this.
+  No example may be a risk report on anyone else's asset: the token report gets an example only for
+  a token of the operator's own.
+- **No charge without delivery (owner, 2026-12-23):** a service that cannot be served answers 503
+  before any payment is asked (`src/upstream.mjs`). No service is listed or paid for a listing until it
+  either works or answers 503 without charging.
 - **Nothing is deployed and nothing on mainnet changes without the owner's go.** The live router runs
   from a checkout of `main`; a change there is a deploy. Work on a branch in a separate worktree.
 - **This repository is public.** No keys, webhook URLs, LAN addresses, host names or machine-specific

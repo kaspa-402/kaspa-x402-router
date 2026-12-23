@@ -18,6 +18,7 @@ import { acceptsFromEnv, networkName } from "./accepts.mjs";
 import { SERVICE_INFO, inputSchemaFor, exampleInputFor, missingParams, openapiDocument, llmsTxt } from "./catalog.mjs";
 import { requestLogger } from "./request-log.mjs";
 import { OUTPUT_EXAMPLES } from "./output-examples.mjs";
+import { createUpstreamCheck, servicesOff } from "./upstream.mjs";
 config({ path: process.env.ENV_FILE || ".env" });
 
 const { EVM_ADDRESS, EVM_NETWORK, FACILITATOR_URL, PORT, KX402, KX402_CONFIG, ROUTER_SECRET } = process.env;
@@ -86,6 +87,16 @@ app.get("/llms.txt", (_req, res) => {
 // Checks BEFORE the payment gate, for a known service: no quote without a rate (a stale rate, or
 // sources that disagree, stop every call), and no call the payout limits would refuse — said before
 // the buyer signs anything. Returns true when it has answered.
+const OFF = servicesOff();
+const selling = createUpstreamCheck();
+// A service is offered only while its Kaspa gateway is itself offering: switched off by hand
+// (SERVICES_OFF), or a gateway that answers anything but its 402, means 503 here and no payment asked.
+async function unavailable(id) {
+  if (OFF.has(id)) return "switched off";
+  const up = await selling(SERVICES[id].url);
+  return up.ok ? null : up.reason;
+}
+
 function refusedBeforeGate(svc, res) {
   const rate = rateState();
   if (!rate.ok) {
@@ -106,12 +117,17 @@ function refusedBeforeGate(svc, res) {
 // checked here: an unpaid probe must reach the gate and get its 402 (catalog crawlers probe without
 // input). A paid call with a parameter missing is refused in the handler, before any KAS is paid,
 // and a >=400 answer cancels the USDC settlement.
-app.get("/call/:service", (req, res, next) => {
+app.get("/call/:service", async (req, res, next) => {
   const svc = SERVICES[req.params.service];
   if (!svc || !SERVICE_INFO[req.params.service]) {
     return res.status(404).json({ error: `unknown service '${req.params.service}'; choose one of: ${Object.keys(SERVICE_INFO).join(", ")}` });
   }
   if (refusedBeforeGate(svc, res)) return;
+  const why = await unavailable(req.params.service);
+  if (why) {
+    res.set("retry-after", "300");
+    return res.status(503).json({ error: `service '${req.params.service}' is not available right now — no payment is asked`, detail: why });
+  }
   next();
 });
 
@@ -120,11 +136,17 @@ app.get("/call/:service", (req, res, next) => {
 //   • present-but-unknown service (a typo) → clean 400 (and, if paid, before the gate settles)
 //   • service entirely absent + PAID       → 400 before the gate settles (never charge for nothing)
 //   • service entirely absent + UNPAID     → fall through so the 402 gate answers.
-app.get("/call", (req, res, next) => {
+app.get("/call", async (req, res, next) => {
   const svc = req.query.service;
   if (!rateState().ok) return void refusedBeforeGate({ usd: DEFAULT_USD }, res);
-  if (SERVICES[svc]) { if (refusedBeforeGate(SERVICES[svc], res)) return; }
-  else {
+  if (Object.hasOwn(SERVICES, svc)) {
+    if (refusedBeforeGate(SERVICES[svc], res)) return;
+    const why = await unavailable(svc);
+    if (why) {
+      res.set("retry-after", "300");
+      return res.status(503).json({ error: `service '${svc}' is not available right now — no payment is asked`, detail: why });
+    }
+  } else {
     const choices = Object.keys(SERVICES).join(", ");
     if (svc !== undefined) return res.status(400).json({ error: `unknown service '${svc}'; choose one of: ${choices}` });
     if (hasPayment(req)) return res.status(400).json({ error: `no service specified; choose one of: ${choices}` });
