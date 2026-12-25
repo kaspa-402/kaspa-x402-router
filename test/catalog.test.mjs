@@ -65,6 +65,20 @@ test("bare /call is gone and says where each service is", () => {
   assert.equal(a.see, "https://example.org/openapi.json");
 });
 
+test("every name fits the catalogs' limit and carries the operator's brand, not the project's name", async () => {
+  const { isValidServiceName } = await import("@x402/extensions/bazaar");
+  const names = Object.fromEntries(Object.entries(SERVICE_INFO).map(([id, info]) => [id, info.title]));
+  assert.deepEqual(names, { ask: "k402 Ask", research: "k402 Token risk", exposure: "k402 Exposure", cluster: "k402 Cluster", ghost: "k402 Fund trace", redteam: "k402 Script review", reserve: "k402 Reserve statement" });
+  for (const [id, name] of Object.entries(names)) {
+    assert.ok(name.length <= 32, `${id}: "${name}" is ${name.length} characters; a catalog drops a name over 32`);
+    assert.ok(isValidServiceName(name), `${id}: the catalog would drop "${name}"`);
+    assert.match(name, /^k402 /, id);
+  }
+  // the limit is the catalog's own: one character over and the name is gone (as "Kaspa address traceability report" was)
+  assert.equal(isValidServiceName("x".repeat(32)), true);
+  assert.equal(isValidServiceName("x".repeat(33)), false);
+});
+
 test("input schema, example and missing parameters", () => {
   assert.deepEqual(inputSchemaFor(SERVICE_INFO.ask).required, ["q"]);
   assert.equal(typeof exampleInputFor(SERVICE_INFO.research).asset, "string");

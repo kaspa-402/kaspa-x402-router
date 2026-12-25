@@ -828,3 +828,12 @@ The same call two minutes later went through. **The cause of the refusal is not 
 Since then (branch `fix/refused-payment-reason`) a refused payment is answered with its reason in the
 body (`error`, `reason`, `stage`), written to the journal, and recorded in the request log as
 `refused`. Addresses are cut out of the reason: the log still keeps nothing about the caller.
+
+### Names (owner, 2026-12-25)
+
+A catalog shows each entry's `serviceName`. The six entries carried a different title each, all
+beginning with "Kaspa"; agentic.market labelled the provider "Kaspa", and the `exposure` entry lost
+its name altogether: at 33 characters it was one over the catalog's limit of 32. The names are now
+`k402 Ask`, `k402 Token risk`, `k402 Exposure`, `k402 Fund trace`, `k402 Cluster` and
+`k402 Script review`: the operator's brand first, so nothing can be read as the Kaspa project itself.
+A test holds every name to the catalog's own check. A catalog entry is refreshed only by a payment.

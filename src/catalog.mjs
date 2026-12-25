@@ -6,52 +6,55 @@
 // The example address: a throwaway wallet made for the examples (2026-12-25), nobody's working wallet.
 const KASPA_ADDRESS = "kaspa:qrr43z2283zrrsy5tvfmjka2j6xzggvzn5nrvq89lys5mutpf0kuzf9zufv77";
 
+// `title` is what a catalog shows as the entry's name (its serviceName). It starts with the
+// operator's brand, k402, so that no entry and no label a marketplace derives from the entries can
+// be read as the Kaspa project itself. A catalog drops a name longer than 32 characters.
 // params: name → { description, example, required }
 export const SERVICE_INFO = {
   ask: {
-    title: "Kaspa question answered",
+    title: "k402 Ask",
     description: "Ask a question about Kaspa (protocol, mining, KRC-20, covenants, tooling) and get a written answer drawn from Kaspa documentation and source material.",
     tags: ["kaspa", "question-answering", "research"],
     params: { q: { description: "The question, in plain language", example: "How does Kaspa's GHOSTDAG order blocks?", required: true } },
     result: "The answer as text, with the material it was drawn from where available",
   },
   research: {
-    title: "Kaspa token risk report",
+    title: "k402 Token risk",
     description: "Risk report for a KRC-20 token or KRC-721 collection on Kaspa: supply and mint state, holder concentration, deployer holdings, liquidity signs, risk flags and an overall risk level.",
     tags: ["kaspa", "krc20", "token-risk", "research"],
     params: { asset: { description: "krc20:<TICKER> or krc721:<NAME>", example: "krc20:NACHO", required: true } },
     result: "Token facts, a list of risk flags, a risk level and a short written summary",
   },
   exposure: {
-    title: "Kaspa address traceability report",
+    title: "k402 Exposure",
     description: "How traceable a Kaspa address is: other addresses likely controlled by the same owner, judged from coins spent together in one transaction, its counterparties, its on-chain footprint, and a low / moderate / high exposure score with a written reading. Spending together is evidence, not proof: it can be wrong where several parties fund one transaction, as covenant and relayed transactions do.",
     tags: ["kaspa", "forensics", "privacy", "address-analysis"],
     params: { address: { description: "A kaspa: address", example: KASPA_ADDRESS, required: true } },
     result: "Linked addresses, counterparty and footprint figures, an exposure level and a written reading",
   },
   cluster: {
-    title: "Kaspa entity cluster",
+    title: "k402 Cluster",
     description: "Starting from one Kaspa address, the set of addresses likely controlled by the same owner: addresses whose coins were spent together in one transaction, followed transitively, up to 12 members, with each balance and the total KAS they hold. Spending together is evidence, not proof: it can be wrong where several parties fund one transaction, as covenant and relayed transactions do.",
     tags: ["kaspa", "forensics", "clustering", "address-analysis"],
     params: { address: { description: "The kaspa: address to start from", example: KASPA_ADDRESS, required: true } },
     result: "Member addresses with balances, the total held, and a written reading",
   },
   ghost: {
-    title: "Kaspa fund trace",
+    title: "k402 Fund trace",
     description: "Follow the money on Kaspa. For an address: its main sources and destinations and the net flow over its recent transactions. For a transaction id: where the funds came from, where they went and the fee.",
     tags: ["kaspa", "forensics", "fund-trace"],
     params: { target: { description: "A kaspa: address or a transaction id", example: KASPA_ADDRESS, required: true } },
     result: "Sources, destinations, amounts and net flow, with a written reading",
   },
   redteam: {
-    title: "Kaspa covenant script review",
+    title: "k402 Script review",
     description: "Review of a Kaspa covenant script: disassembles it and flags known mistakes (no check of the outputs, constants baked in where a covenant id should be read, storage-mass and size limits, and others), each with a severity. A linter, not an audit: it gives no verdict that a script is safe.",
     tags: ["kaspa", "covenants", "script-analysis", "developer-tools"],
     params: { scriptHex: { description: "The covenant script, hex-encoded", example: "51", required: true } },
     result: "The disassembly and a list of findings with severities",
   },
   reserve: {
-    title: "Kaspa covenant reserve statement",
+    title: "k402 Reserve statement",
     description: "A point-in-time statement of the KAS locked at a Kaspa covenant address: the coins found there, their sum, and the covenant ids where the chain shows them, stamped with the service's signature and with the steps to check it yourself. It states what the script controls at that moment, not solvency, and does not interpret the covenant's rules.",
     tags: ["kaspa", "covenants", "attestation", "proof-of-reserve"],
     // No example: the example address is an ordinary wallet, not a covenant, and no covenant of the
