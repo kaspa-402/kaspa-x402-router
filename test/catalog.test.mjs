@@ -23,9 +23,9 @@ test("ownership is stated as likely, with its evidence and its limit, never as p
     assert.match(d, /spent together/, id);
     assert.match(d, /can be wrong where several parties fund one transaction/, id);
   }
-  // no example input is anybody's working wallet
-  const working = /qpz2vgvlxhmyhmt22h538pjzmvvd52nuut80y5zulgpvyerlskvvwm7n4uk5a|qr0j5002l2kz9q2phmgk0p2ke2nxxelk3g9jf7yqdd5pwm26f4tyxmhw53c6e|qqqv30aslsvj397pgh4r4ger236hpdpm8v48tqf32ht5zwhy0tmt22n57mt44|qzws2a0lfhs9y8kkvyd4mm96gl733pd0mhzvh6mdejms7970gzrawmvjwpde4/;
-  assert.doesNotMatch(JSON.stringify(SERVICE_INFO), working);
+  // every address used as an example input is the throwaway wallet made for the examples
+  const THROWAWAY = "kaspa:qrr43z2283zrrsy5tvfmjka2j6xzggvzn5nrvq89lys5mutpf0kuzf9zufv77";
+  for (const a of JSON.stringify(SERVICE_INFO).match(/kaspa(?:test)?:[a-z0-9]{20,}/g) ?? []) assert.equal(a, THROWAWAY);
 });
 
 test("a service is declared to the catalogs only with an example input, and every declaration is valid", () => {
