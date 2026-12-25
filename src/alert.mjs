@@ -1,12 +1,13 @@
 // Alerting hook for the kaspa-x402-router. Watches the rebalancer status file, the router /health,
-// the failed-settlement log and the services' readiness (ready-watch.mjs); notifies on a change (and
-// on recovery), de-duped so it doesn't spam.
+// the failed-settlement log, the services' readiness (ready-watch.mjs) and the outbound payer's USDC
+// (usdc-watch.mjs); notifies on a change (and on recovery), de-duped so it doesn't spam.
 // Set ALERT_WEBHOOK in .env.mainnet (a Discord webhook or any endpoint that accepts {content}).
 import { config } from "dotenv";
 import fs from "node:fs";
 import { decide } from "./alert-state.mjs";
 import { limitsFromEnv, ledgerPath, spentOn, dayOf, limitAlerts } from "./limits.mjs";
 import { readyChecks, probeReady, notReadySince, readyAlerts } from "./ready-watch.mjs";
+import { usdcWatch, payerAddress, usdcBalance, usdcAlerts } from "./usdc-watch.mjs";
 config({ path: process.env.ENV_FILE || ".env.mainnet" });
 
 const HOME = process.env.HOME;
@@ -43,6 +44,15 @@ try {
 try {
   for (const a of limitAlerts(spentOn(ledgerPath(), dayOf(Date.now())), limitsFromEnv())) alert(a.key, a.text);
 } catch (e) { alert("limits-unreadable", `🟠 payout limits could not be read — ${String(e.message).slice(0, 120)}`); }
+
+// the outbound payer's USDC (usdc-watch.mjs). A balance that cannot be read is said once, not guessed.
+try {
+  const w = usdcWatch();
+  if (w.minUsd > 0 && w.token && w.rpcUrl) {
+    const usd = await usdcBalance({ rpcUrl: w.rpcUrl, token: w.token, address: payerAddress(w.keyFile) });
+    for (const a of usdcAlerts(usd, w.minUsd)) alert(a.key, a.text);
+  }
+} catch { alert("outbound-usdc-unreadable", "🟠 the outbound payer's USDC balance could not be read"); }
 
 // KAS-leg failures (the buyer is not charged on these; see server.mjs)
 let failedCount = 0;

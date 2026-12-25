@@ -61,6 +61,9 @@ app.get("/", (_req, res) =>
     // no prices while the rate is stale or its sources disagree: the router is not quoting then
     prices: rateState().ok ? Object.fromEntries(Object.entries(SERVICES).map(([k, v]) => [k, priceUsd(v.usd)])) : null,
     payoutLimits: limiter.status(),
+    // what one call to each Base target costs the router: with payoutLimits.outbound this tells a
+    // collecting gateway's backend whether the router would still pay, before any KAS is asked
+    outboundTargets: Object.fromEntries(Object.entries(BASE_TARGETS).map(([k, v]) => [k, v.usd])),
     network: EVM_NETWORK,
     receiver: EVM_ADDRESS,
     accepts: ACCEPTS.map((a) => ({ network: a.network, name: networkName(a.network), asset: "USDC", receiver: a.payTo })),
