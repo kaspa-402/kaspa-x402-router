@@ -725,3 +725,48 @@ payee wallet.
   (`src/output-examples.mjs`). Each is the answer to the example input the catalog shows, is about an
   address of the operator's own, names nobody else's address, and carries no model-written summary.
   Missing: `ask` (its backend is down) and `reserve` (no covenant address chosen).
+
+## 13. Record, 2026-12-25: a failed Base call must read as a failure
+
+### What was wrong
+
+One paid call was made to every Base target through the outbound gateway, from the operator's own
+wallet. Five were served. `tripadvisor` (403 from its own backend) and `alchemy` (500 "Internal
+error") failed twice each, and `deepgram` cannot be paid at all: it offers only the `upto` scheme and
+the router speaks `exact`.
+
+The four failed calls were answered **as successes**. `/outbound` returned `200 {ok: true}` with the
+Base service's error inside it, so the collecting gateway kept the KAS, counted the call as served and
+wrote no failure record. A customer would have paid for nothing, with nothing on the refund list.
+
+### What changed (branch `fix/outbound-failed-base-call`; not deployed until the owner says)
+
+- **A Base call that returns no result is an error.** A non-2xx Base answer, or a payment that could
+  not be made, is answered `424` with `ok: false`. The gateway then records the payment as taken and
+  not served, which is what the refund watch reads. `424` and not a 5xx: the gateway tries a 5xx a
+  second time, and a second try would pay the Base service a second time.
+- **Every such failure is written** to `~/.k402/router-failed-outbound.jsonl` (target, status, the
+  Base status). The alerter posts when the file grows. The file names no caller.
+- **`tripadvisor`, `alchemy` and `deepgram` are removed** from the targets and so from the index page.
+- **The test target is not offered** unless `ECHO_URL` is set, which it is not in production.
+- **Each target is checked without paying** (`src/target-health.mjs`): an unpaid request with an
+  example input, at the start and every `TARGET_CHECK_MIN` minutes (10; a failed check is repeated
+  after one minute). The target is on only while it answers 402 with an `exact` offer on the router's
+  network at or under its listed price. The index page publishes the result as
+  `outboundTargetStatus`; the gateways' backend reads it and refuses a call to a target that is off
+  before any KAS is asked.
+- **A target whose last two paid calls failed is taken off** until the router is restarted, and the
+  alerter says so. To bring it back: restart, then make one paid call to it from the operator's wallet.
+
+### What the free check cannot see
+
+A target that offers correctly and fails after the payment (as `tripadvisor` and `alchemy` did) passes
+the free check. It is caught by the paid calls themselves: at most two customers pay for nothing, both
+are on the gateway's failure list, and the target is then off.
+
+### Tested
+
+Unit tests (`test/target-health.test.mjs`). On Base Sepolia, a second router on a spare port against
+the test target's `/fail` route (offers, then answers 500): two calls answered `424`, both logged, the
+third refused with `503` because the target was off. On mainnet: one paid call after the deploy (below).
+

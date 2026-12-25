@@ -53,6 +53,10 @@ curl -X POST https://kaspa-402-outbound.kaspadev.workers.dev/admin/refresh-price
 # for the recurring cron: add "outbound" to the gateway loop in ~/kaspa-402-gateway/refresh-prices.sh
 ```
 
+> The `echo` target used below is offered only while `ECHO_URL` (for example
+> `http://localhost:4403/echo`) is set in the router's settings. It is not set in production: unset,
+> `target=echo` is refused before payment. Set it for a test, restart the router, and unset it after.
+
 ## 4. Verify the gateway (no spend)
 
 ```bash

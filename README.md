@@ -92,6 +92,18 @@ Each payout is written to a ledger (`~/.k402/router-payouts.jsonl`, or `PAYOUT_L
 and counts whether or not it succeeds. An inbound call that would pass a limit is refused before the buyer
 is charged. The alerter posts at 80 % of a daily limit and at the limit.
 
+## Outbound targets
+
+The Base services the router will pay for are a fixed list (`src/services.mjs`). Each is checked
+without paying, every 10 minutes (`TARGET_CHECK_MIN`): it must answer an unpaid request with a 402
+carrying an `exact` offer on the router's network, at or under its listed price. A target that fails
+the check, or whose last two paid calls failed, is off: the index page says so
+(`outboundTargetStatus`) and the collecting gateway's backend refuses it before any KAS is asked.
+
+A paid Base call that returns no result is answered `424`, never `200`, and is written to
+`~/.k402/router-failed-outbound.jsonl`; the collecting gateway then records the customer's payment as
+taken and not served. The test target (`src/echo-target.mjs`) is offered only while `ECHO_URL` is set.
+
 ## Roadmap
 
 - ~~Settlement receipt (verifiable KAS-leg txid in the response)~~ ✓
@@ -119,7 +131,8 @@ is charged. The alerter posts at 80 % of a daily limit and at the limit.
 - `src/alert.mjs` — alerting: rebalancer stale/starved, float low, router down, failed settlements, payout limits (set `ALERT_WEBHOOK`); posts on a change, every 6 hours while it lasts, and when it clears
 - `src/buyer.mjs` — a test client that pays and fetches (corridor #1)
 - `src/outbound.mjs` — corridor #2 outbound leg: pay a Base x402 service as a client
-- `src/echo-target.mjs` — a minimal Base x402 service used to test the outbound leg (Sepolia or, with CDP keys, mainnet)
+- `src/target-health.mjs` — whether each Base target can be bought right now (free check + paid outcomes)
+- `src/echo-target.mjs` — a minimal Base x402 service used to test the outbound leg (Sepolia or, with CDP keys, mainnet); `/fail` offers and then fails
 - `src/services.mjs` — whitelists: Kaspa gateways (each with its USD price) + Base targets
 - `docs/CORRIDOR2-RUNBOOK.md` — deploy + certify the outbound (Kaspa → Base) corridor
 - `docs/MULTICHAIN.md` — state of the live router, and the plan for more paying chains without more floats
