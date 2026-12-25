@@ -809,3 +809,8 @@ Before any listing payment, the owner asked for four things. Branch `fix/listing
   exists.
 - A failed call on the USDC path now reaches the buyer as JSON: status 500, "the Kaspa service did
   not return a result — you were not charged" (checked on mainnet after the deploy; USDC unchanged).
+- **Examples recaptured once more** after the services got one definition of counterparty, stated in
+  the answer: the traceability report and the fund trace now count the same three for the throwaway
+  wallet (they said two and three). The address reports also answer an error, never zeros, when the
+  chain data cannot be read; on the USDC path that is the router's "you were not charged" answer
+  (proven with the data made to fail for one paid call).

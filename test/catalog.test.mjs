@@ -50,6 +50,10 @@ test("the fund trace example shows what was sent to the address, and the cluster
   assert.ok(Math.abs(g.receivedKas - g.sentKas - g.feesKas - 2.49481) < 1e-4, "received - sent - fees is the balance");
   assert.ok(!("totalControlledKas" in ex.cluster.result) && ex.cluster.result.totalHeldKas === 3.29);
   assert.match(ex.exposure.result.findings[0].detail, /likely controlled by the same owner.*evidence, not proof/);
+  // one definition of counterparty in both reports, stated in the answer, and the same count for the same wallet
+  assert.equal(ex.exposure.result.signals.counterparties, g.distinctCounterparties);
+  assert.equal(ex.exposure.result.signals.counterpartyDefinition, g.counterpartyDefinition);
+  assert.match(g.counterpartyDefinition, /sent KAS to this address or received KAS from it/);
 });
 
 test("input schema, example and missing parameters", () => {
