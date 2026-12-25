@@ -15,7 +15,7 @@ import { refreshRate, rateInfo, rateState, costUsd, priceUsd, maxSompi } from ".
 import { payBaseService } from "./outbound.mjs";
 import { createLimiter, limitsFromEnv, ledgerPath, LimitExceeded } from "./limits.mjs";
 import { acceptsFromEnv, networkName } from "./accepts.mjs";
-import { SERVICE_INFO, inputSchemaFor, exampleInputFor, missingParams, openapiDocument, llmsTxt } from "./catalog.mjs";
+import { SERVICE_INFO, inputSchemaFor, exampleInputFor, hasExampleInput, missingParams, openapiDocument, llmsTxt } from "./catalog.mjs";
 import { requestLogger } from "./request-log.mjs";
 import { OUTPUT_EXAMPLES } from "./output-examples.mjs";
 import { createUpstreamCheck, servicesOff } from "./upstream.mjs";
@@ -193,7 +193,8 @@ for (const [id, info] of Object.entries(SERVICE_INFO)) {
     description: `${info.description} Paid per call in USDC on ${PAY_ON}; you are charged only when the service answers.`,
     mimeType: "application/json",
     // Bazaar discovery: how to call it and what comes back, so facilitators and agents can catalog it.
-    extensions: {
+    // A service without an example input is not declared: the catalogs reject such a declaration.
+    extensions: hasExampleInput(info) ? {
       ...declareDiscoveryExtension({
         method: "GET",
         input: exampleInputFor(info),
@@ -201,7 +202,7 @@ for (const [id, info] of Object.entries(SERVICE_INFO)) {
         // only a real, captured answer is declared as the example (output-examples.mjs)
         ...(OUTPUT_EXAMPLES[id] ? { output: { example: OUTPUT_EXAMPLES[id] } } : {}),
       }),
-    },
+    } : {},
   };
 }
 app.use(paymentMiddleware(routes, resourceServer));

@@ -1,11 +1,10 @@
-// Output examples for the catalogs: real answers, captured from real paid calls and shortened. Never
-// invented. The script review is from 2026-12-23; the three address reports are from 2026-12-25 and
-// are about a throwaway wallet made for these examples (four new addresses that paid each other a
-// few KAS), so no example is about, or names, anybody's working wallet. Left out of every example:
-// the written summary; in the fund trace the two lists of counterparties; in the traceability report
-// the one-line comment on the linked address. A service without an entry here has no captured example
-// and declares none. No example is a risk report on anyone else's asset: the token report gets an
-// example only for a token of the operator's own (none yet).
+// Output examples for the catalogs: real answers, captured from real paid calls. Never invented.
+// The script review is from 2026-12-23; the three address reports are from 2026-12-25 and are about
+// a throwaway wallet made for these examples (four new addresses that paid each other a few KAS), so
+// no example is about, or names, anybody's working wallet. The only thing left out of an answer is
+// its written summary. A service without an entry here has no captured example and declares none.
+// No example is a risk report on anyone else's asset: the token report gets an example only for a
+// token of the operator's own (none yet).
 export const OUTPUT_EXAMPLES = {
   "redteam": {
     "ok": true,
@@ -61,22 +60,40 @@ export const OUTPUT_EXAMPLES = {
     "service": "ghost",
     "kaspaSettlement": {
       "network": "kaspa:mainnet",
-      "txid": "3f319012cc93224b3ab97362494428673fd8b4025268409e97602dd945c9e21b",
-      "amountKas": 4.11158344,
+      "txid": "624ef6eeb9b6a9defccba9bc665ff9dbf61c866b179c401799e5c1bd9150a7bb",
+      "amountKas": 4.11429343,
       "finality": "accepted",
-      "explorer": "https://explorer.kaspa.org/txs/3f319012cc93224b3ab97362494428673fd8b4025268409e97602dd945c9e21b"
+      "explorer": "https://explorer.kaspa.org/txs/624ef6eeb9b6a9defccba9bc665ff9dbf61c866b179c401799e5c1bd9150a7bb"
     },
     "result": {
       "kind": "address",
       "address": "kaspa:qrr43z2283zrrsy5tvfmjka2j6xzggvzn5nrvq89lys5mutpf0kuzf9zufv77",
       "windowTxs": 3,
-      "distinctCounterparties": 2,
-      "receivedKas": 2.5,
-      "sentKas": 1.2,
-      "netFlowKas": 1.3,
+      "topSources": [
+        {
+          "address": "kaspa:qzwg2chk6d03plrh6dtn4l4tmelrjm3aah3f40vzaqzdsv7d3eu9zsynlhj7m",
+          "amountKas": 2.5
+        },
+        {
+          "address": "kaspa:qq4dy8aj7m5ck0ll36lph9mlaseaw4vq5y0emgwsumhpk2vrtrhjg0tuxx3n2",
+          "amountKas": 0.4986
+        }
+      ],
+      "topDestinations": [
+        {
+          "address": "kaspa:qrdwc5vrqtmus732cl45u4d22wuvrdjswc938ltpmhc0l7sapgpqsfv96gh0a",
+          "amountKas": 0.5
+        }
+      ],
+      "distinctCounterparties": 3,
+      "receivedKas": 2.9986,
+      "sentKas": 0.5,
+      "feesKas": 0.00378822,
+      "netFlowKas": 2.4986,
+      "method": "Per transaction, what the address ended up with (its outputs minus its inputs, fee aside): its own change is not a payment, and a source is credited with what it sent here, not the size of its coin. Where several addresses fund one transaction, amounts are split in proportion to what each put in.",
       "disclaimer": "On-chain fund-flow trace from public data — best-effort over recent activity, not a full audit.",
       "source": "api.kaspa.org",
-      "generatedAt": "2026-12-25T19:29:09.852098+00:00"
+      "generatedAt": "2026-12-25T19:54:33.004278+00:00"
     }
   },
   "cluster": {
@@ -85,16 +102,16 @@ export const OUTPUT_EXAMPLES = {
     "service": "cluster",
     "kaspaSettlement": {
       "network": "kaspa:mainnet",
-      "txid": "dfe797e4289f6d39abcdfec667265ebe256175c654813499f987a258f92dac61",
-      "amountKas": 6.16737516,
+      "txid": "bcef98abc0deda7ed5513aa820370f02461afff0dc279d332425fb242cc4c791",
+      "amountKas": 6.17144014,
       "finality": "accepted",
-      "explorer": "https://explorer.kaspa.org/txs/dfe797e4289f6d39abcdfec667265ebe256175c654813499f987a258f92dac61"
+      "explorer": "https://explorer.kaspa.org/txs/bcef98abc0deda7ed5513aa820370f02461afff0dc279d332425fb242cc4c791"
     },
     "result": {
       "seed": "kaspa:qrr43z2283zrrsy5tvfmjka2j6xzggvzn5nrvq89lys5mutpf0kuzf9zufv77",
       "entitySize": 2,
       "truncated": false,
-      "totalControlledKas": 3.29,
+      "totalHeldKas": 3.29,
       "members": [
         {
           "address": "kaspa:qrr43z2283zrrsy5tvfmjka2j6xzggvzn5nrvq89lys5mutpf0kuzf9zufv77",
@@ -112,9 +129,9 @@ export const OUTPUT_EXAMPLES = {
         "cap": 12,
         "txsPerAddress": 100
       },
-      "disclaimer": "Entity clustering from public co-spending data — a heuristic (addresses co-spent in one tx share an owner), not proof of control.",
+      "disclaimer": "Clustering from public data: addresses whose coins were spent together in one transaction are likely controlled by the same owner. Spending together is evidence, not proof: it can be wrong where several parties fund one transaction, as covenant and relayed transactions do.",
       "source": "api.kaspa.org",
-      "generatedAt": "2026-12-25T19:28:42.700695+00:00"
+      "generatedAt": "2026-12-25T19:55:20.165888+00:00"
     }
   },
   "exposure": {
@@ -123,10 +140,10 @@ export const OUTPUT_EXAMPLES = {
     "service": "exposure",
     "kaspaSettlement": {
       "network": "kaspa:mainnet",
-      "txid": "f39b5e7f6fc88c483f36c2c2a0f1c2b9d926a9735f913b93af4dff3150a6cc5b",
-      "amountKas": 4.11158344,
+      "txid": "f0bdf9196f5c716f3d088b801ff71b5d63329fb482c3fa6c00f7f511d8b1c0d6",
+      "amountKas": 4.11429343,
       "finality": "accepted",
-      "explorer": "https://explorer.kaspa.org/txs/f39b5e7f6fc88c483f36c2c2a0f1c2b9d926a9735f913b93af4dff3150a6cc5b"
+      "explorer": "https://explorer.kaspa.org/txs/f0bdf9196f5c716f3d088b801ff71b5d63329fb482c3fa6c00f7f511d8b1c0d6"
     },
     "result": {
       "address": "kaspa:qrr43z2283zrrsy5tvfmjka2j6xzggvzn5nrvq89lys5mutpf0kuzf9zufv77",
@@ -145,7 +162,8 @@ export const OUTPUT_EXAMPLES = {
       "findings": [
         {
           "level": "amber",
-          "label": "1 address(es) linked via co-spending"
+          "label": "1 address(es) linked via co-spending",
+          "detail": "likely controlled by the same owner: their coins were spent together in one transaction, so an observer can tie them together. Spending together is evidence, not proof: it can be wrong where several parties fund one transaction, as covenant and relayed transactions do."
         }
       ],
       "dataCoverage": {
@@ -153,7 +171,7 @@ export const OUTPUT_EXAMPLES = {
       },
       "disclaimer": "OPSEC/traceability read from public on-chain data. Kaspa is a transparent ledger — all balances and flows are public.",
       "source": "api.kaspa.org",
-      "generatedAt": "2026-12-25T19:28:14.769987+00:00"
+      "generatedAt": "2026-12-25T19:55:08.350970+00:00"
     }
   }
 };

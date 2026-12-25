@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { SERVICE_INFO, openapiDocument, llmsTxt, inputSchemaFor, exampleInputFor, missingParams, RESPONSE_SCHEMA } from "../src/catalog.mjs";
+import { SERVICE_INFO, openapiDocument, llmsTxt, inputSchemaFor, exampleInputFor, hasExampleInput, missingParams, RESPONSE_SCHEMA } from "../src/catalog.mjs";
+import { declareDiscoveryExtension, validateDiscoveryExtension } from "@x402/extensions/bazaar";
 import { SERVICES } from "../src/services.mjs";
 
 const prices = { ask: "$0.04", research: "$0.12", exposure: "$0.12", cluster: "$0.18", ghost: "$0.12", redteam: "$0.24", reserve: "$0.18" };
@@ -25,6 +26,30 @@ test("ownership is stated as likely, with its evidence and its limit, never as p
   // no example input is anybody's working wallet
   const working = /qpz2vgvlxhmyhmt22h538pjzmvvd52nuut80y5zulgpvyerlskvvwm7n4uk5a|qr0j5002l2kz9q2phmgk0p2ke2nxxelk3g9jf7yqdd5pwm26f4tyxmhw53c6e|qqqv30aslsvj397pgh4r4ger236hpdpm8v48tqf32ht5zwhy0tmt22n57mt44|qzws2a0lfhs9y8kkvyd4mm96gl733pd0mhzvh6mdejms7970gzrawmvjwpde4/;
   assert.doesNotMatch(JSON.stringify(SERVICE_INFO), working);
+});
+
+test("a service is declared to the catalogs only with an example input, and every declaration is valid", () => {
+  // reserve has no example: an ordinary address is not a covenant
+  assert.deepEqual(Object.keys(SERVICE_INFO).filter((id) => !hasExampleInput(SERVICE_INFO[id])), ["reserve"]);
+  assert.deepEqual(exampleInputFor(SERVICE_INFO.reserve), {});
+  for (const [id, info] of Object.entries(SERVICE_INFO)) {
+    if (!hasExampleInput(info)) continue;
+    const ext = declareDiscoveryExtension({ method: "GET", input: exampleInputFor(info), inputSchema: inputSchemaFor(info) }).bazaar;
+    assert.deepEqual(validateDiscoveryExtension(ext), { valid: true }, id);
+  }
+  // it is still described where a declaration is not needed
+  const doc = openapiDocument({ baseUrl: "https://example.org", prices: { reserve: "$0.18" }, payOn: "Base" });
+  assert.ok(!("example" in doc.paths["/call/reserve"].get.parameters[0]));
+});
+
+test("the fund trace example shows what was sent to the address, and the cluster example claims no control", async () => {
+  const { OUTPUT_EXAMPLES: ex } = await import("../src/output-examples.mjs");
+  const g = ex.ghost.result;
+  assert.deepEqual(g.topSources.map((s) => s.amountKas), [2.5, 0.4986]);   // the funder's coin was 6 KAS; it sent 2.5 here
+  assert.deepEqual(g.topDestinations.map((d) => d.amountKas), [0.5]);
+  assert.ok(Math.abs(g.receivedKas - g.sentKas - g.feesKas - 2.49481) < 1e-4, "received - sent - fees is the balance");
+  assert.ok(!("totalControlledKas" in ex.cluster.result) && ex.cluster.result.totalHeldKas === 3.29);
+  assert.match(ex.exposure.result.findings[0].detail, /likely controlled by the same owner.*evidence, not proof/);
 });
 
 test("input schema, example and missing parameters", () => {

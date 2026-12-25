@@ -54,7 +54,10 @@ export const SERVICE_INFO = {
     title: "Kaspa covenant reserve statement",
     description: "A point-in-time statement of the KAS locked at a Kaspa covenant address: the coins found there, their sum, and the covenant ids where the chain shows them, stamped with the service's signature and with the steps to check it yourself. It states what the script controls at that moment, not solvency, and does not interpret the covenant's rules.",
     tags: ["kaspa", "covenants", "attestation", "proof-of-reserve"],
-    params: { covenantAddress: { description: "The covenant's kaspa: address", example: KASPA_ADDRESS, required: true } },
+    // No example: the example address is an ordinary wallet, not a covenant, and no covenant of the
+    // operator's own exists on mainnet yet. Without an example input the service is sold but is not
+    // declared to the catalogs (see hasExampleInput).
+    params: { covenantAddress: { description: "The covenant's kaspa: address", required: true } },
     result: "The coins found and their sum, covenant ids where shown, the service's signature and how to verify the statement",
   },
 };
@@ -85,7 +88,12 @@ export const inputSchemaFor = (info) => ({
   required: Object.entries(info.params).filter(([, p]) => p.required).map(([name]) => name),
 });
 
-export const exampleInputFor = (info) => Object.fromEntries(Object.entries(info.params).map(([name, p]) => [name, p.example]));
+export const exampleInputFor = (info) => Object.fromEntries(Object.entries(info.params).filter(([, p]) => p.example !== undefined).map(([name, p]) => [name, p.example]));
+
+// A catalog accepts a declaration only when its example input satisfies its own schema, so a service
+// with a required parameter and no example for it cannot be declared (it is still sold and described
+// in /openapi.json and /llms.txt).
+export const hasExampleInput = (info) => Object.values(info.params).every((p) => !p.required || p.example !== undefined);
 
 // The required parameters a call is missing (empty counts as missing).
 export const missingParams = (info, query) =>
@@ -111,7 +119,7 @@ export function openapiDocument({ baseUrl, prices, payOn, version = "1.0.0" }) {
           protocols: [{ x402: {} }],
         },
         parameters: Object.entries(info.params).map(([name, p]) => ({
-          name, in: "query", required: !!p.required, description: p.description, schema: { type: "string" }, example: p.example,
+          name, in: "query", required: !!p.required, description: p.description, schema: { type: "string" }, ...(p.example !== undefined ? { example: p.example } : {}),
         })),
         responses: {
           200: { description: "The service's result and the receipt of the Kaspa payment", content: { "application/json": { schema: RESPONSE_SCHEMA(info) } } },

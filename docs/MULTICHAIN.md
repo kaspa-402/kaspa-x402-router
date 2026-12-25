@@ -791,3 +791,21 @@ Before any listing payment, the owner asked for four things. Branch `fix/listing
   router's JSON, so never read "you were not charged". The router now answers 500 with the JSON.
 - **A fund trace by transaction id** was paid once and matches the listing: where the funds came
   from, where they went, the fee.
+
+### Later the same day: the services' own text, the fund trace, and `reserve`
+
+- The `exposure` and `cluster` services themselves now say "likely controlled by the same owner",
+  with the evidence and its limit, so the examples carry their answers whole (only the written
+  summary is left out, as before). `cluster` names its total `totalHeldKas`.
+- **The fund trace reported wrong amounts.** A source was credited with the size of its coin (6 KAS)
+  instead of what it sent to the address (2.5), and in a transaction the address funded together with
+  another, the whole payment was counted as sent by it although it came out ahead. It now counts, per
+  transaction, what the address ended up with; received less sent less fees equals the balance
+  change. Tested against the throwaway wallet's three transactions and confirmed with a paid call.
+  The example carries the counterparty lists again.
+- **`reserve` has no example input** (an ordinary address is not a covenant). The catalogs reject a
+  declaration whose example does not satisfy its own schema, so `reserve` is sold and described in
+  `/openapi.json` but is not declared to the catalogs until a covenant address of the operator's own
+  exists.
+- A failed call on the USDC path now reaches the buyer as JSON: status 500, "the Kaspa service did
+  not return a result — you were not charged" (checked on mainnet after the deploy; USDC unchanged).
