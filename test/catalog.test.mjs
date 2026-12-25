@@ -14,6 +14,19 @@ test("every service the router sells is described, and nothing else", () => {
   }
 });
 
+test("ownership is stated as likely, with its evidence and its limit, never as proven", () => {
+  for (const id of ["exposure", "cluster"]) {
+    const d = SERVICE_INFO[id].description;
+    assert.doesNotMatch(d, /provabl|proven/i, id);
+    assert.match(d, /likely controlled by the same owner/, id);
+    assert.match(d, /spent together/, id);
+    assert.match(d, /can be wrong where several parties fund one transaction/, id);
+  }
+  // no example input is anybody's working wallet
+  const working = /qpz2vgvlxhmyhmt22h538pjzmvvd52nuut80y5zulgpvyerlskvvwm7n4uk5a|qr0j5002l2kz9q2phmgk0p2ke2nxxelk3g9jf7yqdd5pwm26f4tyxmhw53c6e|qqqv30aslsvj397pgh4r4ger236hpdpm8v48tqf32ht5zwhy0tmt22n57mt44|qzws2a0lfhs9y8kkvyd4mm96gl733pd0mhzvh6mdejms7970gzrawmvjwpde4/;
+  assert.doesNotMatch(JSON.stringify(SERVICE_INFO), working);
+});
+
 test("input schema, example and missing parameters", () => {
   assert.deepEqual(inputSchemaFor(SERVICE_INFO.ask).required, ["q"]);
   assert.equal(typeof exampleInputFor(SERVICE_INFO.research).asset, "string");
@@ -56,10 +69,12 @@ test("output examples are for known services and carry a real Kaspa payment", as
     assert.equal(ex.service, id);
     assert.match(ex.kaspaSettlement.txid, /^[0-9a-f]{64}$/);
     assert.ok(ex.result && !JSON.stringify(ex).includes("…"), `${id}: no placeholder`);
-    // no address but the operator's own: the example address, and the content bot's wallet
-    const OURS = ["kaspa:qpz2vgvlxhmyhmt22h538pjzmvvd52nuut80y5zulgpvyerlskvvwm7n4uk5a", "kaspa:qr0j5002l2kz9q2phmgk0p2ke2nxxelk3g9jf7yqdd5pwm26f4tyxmhw53c6e"];
+    // no address but the throwaway wallets made for the examples (subject, second, funder, counterparty)
+    const OURS = ["kaspa:qrr43z2283zrrsy5tvfmjka2j6xzggvzn5nrvq89lys5mutpf0kuzf9zufv77", "kaspa:qq4dy8aj7m5ck0ll36lph9mlaseaw4vq5y0emgwsumhpk2vrtrhjg0tuxx3n2",
+      "kaspa:qzwg2chk6d03plrh6dtn4l4tmelrjm3aah3f40vzaqzdsv7d3eu9zsynlhj7m", "kaspa:qrdwc5vrqtmus732cl45u4d22wuvrdjswc938ltpmhc0l7sapgpqsfv96gh0a"];
     for (const a of JSON.stringify(ex).match(/kaspa(?:test)?:[a-z0-9]{20,}/g) ?? []) assert.ok(OURS.includes(a), `${id}: names ${a}`);
     assert.ok(!("summary" in (ex.result.assessment ?? {})), `${id}: no model-written summary`);
+    assert.doesNotMatch(JSON.stringify(ex), /provabl/i, `${id}: claims proof of ownership`);
     // the example answer is the answer to the example input (catalogs ask for exactly this)
     const input = Object.values(exampleInputFor(SERVICE_INFO[id]))[0];
     // no example is a risk report on anyone else's asset: a token example needs a token of ours

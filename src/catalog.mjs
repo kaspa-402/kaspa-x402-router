@@ -3,7 +3,8 @@
 // resources (`/call/<service>`), the bazaar discovery extension, `/openapi.json` and `/llms.txt`.
 // Pure: no network, no environment.
 
-const KASPA_ADDRESS = "kaspa:qpz2vgvlxhmyhmt22h538pjzmvvd52nuut80y5zulgpvyerlskvvwm7n4uk5a";
+// The example address: a throwaway wallet made for the examples (2026-12-25), nobody's working wallet.
+const KASPA_ADDRESS = "kaspa:qrr43z2283zrrsy5tvfmjka2j6xzggvzn5nrvq89lys5mutpf0kuzf9zufv77";
 
 // params: name → { description, example, required }
 export const SERVICE_INFO = {
@@ -23,14 +24,14 @@ export const SERVICE_INFO = {
   },
   exposure: {
     title: "Kaspa address traceability report",
-    description: "How traceable a Kaspa address is: other addresses provably controlled by the same owner (found from inputs spent together), its counterparties, its on-chain footprint, and a low / moderate / high exposure score with a written reading.",
+    description: "How traceable a Kaspa address is: other addresses likely controlled by the same owner, judged from coins spent together in one transaction, its counterparties, its on-chain footprint, and a low / moderate / high exposure score with a written reading. Spending together is evidence, not proof: it can be wrong where several parties fund one transaction, as covenant and relayed transactions do.",
     tags: ["kaspa", "forensics", "privacy", "address-analysis"],
-    params: { address: { description: "A kaspa: address", example: "kaspa:qr0j5002l2kz9q2phmgk0p2ke2nxxelk3g9jf7yqdd5pwm26f4tyxmhw53c6e", required: true } },
+    params: { address: { description: "A kaspa: address", example: KASPA_ADDRESS, required: true } },
     result: "Linked addresses, counterparty and footprint figures, an exposure level and a written reading",
   },
   cluster: {
     title: "Kaspa entity cluster",
-    description: "Starting from one Kaspa address, the set of addresses provably controlled by the same owner (addresses whose coins were spent together, followed transitively, up to 12 members), with each balance and the total KAS held.",
+    description: "Starting from one Kaspa address, the set of addresses likely controlled by the same owner: addresses whose coins were spent together in one transaction, followed transitively, up to 12 members, with each balance and the total KAS they hold. Spending together is evidence, not proof: it can be wrong where several parties fund one transaction, as covenant and relayed transactions do.",
     tags: ["kaspa", "forensics", "clustering", "address-analysis"],
     params: { address: { description: "The kaspa: address to start from", example: KASPA_ADDRESS, required: true } },
     result: "Member addresses with balances, the total held, and a written reading",

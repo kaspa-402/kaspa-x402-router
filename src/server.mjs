@@ -232,12 +232,14 @@ async function handleCall(service, params, res) {
       return res.status(503).json({ ok: false, error: "not available right now — you were not charged", detail: e.name === "LimitExceeded" ? `payout limit (per ${e.kind})` : "KAS-USD rate unavailable" });
     }
     // The x402 middleware settles the USDC AFTER the handler and CANCELS on a >=400 response (see
-    // @x402/express: `if (res.statusCode >= 400) cancellationDispatcher.cancel()`), so returning 502
+    // @x402/express: `if (res.statusCode >= 400) cancellationDispatcher.cancel()`), so an error status
     // here means the buyer's USDC is never collected — no refund is owed (verified on mainnet: a failed
     // KAS leg left the buyer's balance unchanged). We log the failure for observability/alerting, not refunds.
     logFailedSettlement({ service, target: svc.url, error: String(e).slice(0, 300) });
     console.error("kaspa leg failed — USDC settlement auto-cancelled (buyer not charged):", String(e).slice(0, 300));
-    res.status(502).json({ ok: false, error: "kaspa settlement failed — you were not charged" });
+    // 500, not 502: the proxy in front of the router replaces an origin's 502 with its own HTML error
+    // page, and the buyer then never reads that they were not charged (seen on mainnet, 2026-12-25).
+    res.status(500).json({ ok: false, error: "the Kaspa service did not return a result — you were not charged" });
   }
 }
 

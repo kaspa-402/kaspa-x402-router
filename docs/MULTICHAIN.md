@@ -770,3 +770,24 @@ Unit tests (`test/target-health.test.mjs`). On Base Sepolia, a second router on 
 the test target's `/fail` route (offers, then answers 500): two calls answered `424`, both logged, the
 third refused with `503` because the target was off. On mainnet: one paid call after the deploy (below).
 
+
+## 14. Record, 2026-12-25 (later): listing text, examples, and a failed call on the USDC path
+
+Before any listing payment, the owner asked for four things. Branch `fix/listing-text-and-examples`.
+
+- **Ownership is "likely", not "provable".** The descriptions of `exposure` and `cluster` now say the
+  addresses are likely controlled by the same owner, name the evidence (coins spent together in one
+  transaction) and say where it fails (several parties funding one transaction, as covenant and
+  relayed transactions do). A test keeps the word "provably" out of descriptions and examples.
+- **Examples come from a throwaway wallet.** Four new addresses were funded once and paid each other
+  a few KAS; the `ghost`, `cluster` and `exposure` examples are real paid answers about one of them,
+  and every example input is that address. No example is about, or names, a working wallet.
+- **"Charged only when the service answers", proven on the USDC path.** One call to the live router's
+  `/call/ghost`, paid in USDC by the test buyer, for a transaction id that does not exist. The router
+  paid the gateway in KAS, the gateway's backend failed, the gateway recorded the payment as taken and
+  not served (payer: the router), and the router answered an error. The buyer's USDC balance was the
+  same before and after and no USDC transfer left the buyer: the settlement was cancelled.
+- **Found on the way:** the buyer received the proxy's HTML "502 Bad gateway" page instead of the
+  router's JSON, so never read "you were not charged". The router now answers 500 with the JSON.
+- **A fund trace by transaction id** was paid once and matches the listing: where the funds came
+  from, where they went, the fee.
