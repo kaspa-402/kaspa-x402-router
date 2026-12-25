@@ -15,7 +15,7 @@ import { refreshRate, rateInfo, rateState, costUsd, priceUsd, maxSompi } from ".
 import { payBaseService } from "./outbound.mjs";
 import { createLimiter, limitsFromEnv, ledgerPath, LimitExceeded } from "./limits.mjs";
 import { acceptsFromEnv, networkName } from "./accepts.mjs";
-import { SERVICE_INFO, inputSchemaFor, exampleInputFor, hasExampleInput, missingParams, openapiDocument, llmsTxt } from "./catalog.mjs";
+import { SERVICE_INFO, inputSchemaFor, exampleInputFor, hasExampleInput, missingParams, openapiDocument, llmsTxt, goneAnswer } from "./catalog.mjs";
 import { requestLogger } from "./request-log.mjs";
 import { OUTPUT_EXAMPLES } from "./output-examples.mjs";
 import { createUpstreamCheck, servicesOff } from "./upstream.mjs";
@@ -144,8 +144,7 @@ app.get("/call/:service", async (req, res, next) => {
 // The older form, /call?service=<id>, still works. The buyer's payment rides in a header, so a
 // discovery probe (no header) can be told from a paid call, and one we can't fulfil is never settled:
 //   • present-but-unknown service (a typo) → clean 400 (and, if paid, before the gate settles)
-//   • service entirely absent + PAID       → 400 before the gate settles (never charge for nothing)
-//   • service entirely absent + UNPAID     → fall through so the 402 gate answers.
+//   • service entirely absent             → 410 Gone, paid or not, with each service's own address
 app.get("/call", async (req, res, next) => {
   const svc = req.query.service;
   if (!rateState().ok) return void refusedBeforeGate({ usd: DEFAULT_USD }, res);
@@ -159,7 +158,9 @@ app.get("/call", async (req, res, next) => {
   } else {
     const choices = Object.keys(SERVICES).join(", ");
     if (svc !== undefined) return res.status(400).json({ error: `unknown service '${svc}'; choose one of: ${choices}` });
-    if (hasPayment(req)) return res.status(400).json({ error: `no service specified; choose one of: ${choices}` });
+    // Bare /call is gone: it was one catalog entry for every service, with one price and an old
+    // description. Each service has its own resource; a catalog that asks here is told so.
+    return res.status(410).json(goneAnswer(BASE_URL));
   }
   next();
 });
