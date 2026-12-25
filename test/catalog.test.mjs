@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { SERVICE_INFO, openapiDocument, llmsTxt, inputSchemaFor, exampleInputFor, hasExampleInput, missingParams, RESPONSE_SCHEMA } from "../src/catalog.mjs";
+import { SERVICE_INFO, openapiDocument, llmsTxt, inputSchemaFor, exampleInputFor, hasExampleInput, missingParams, RESPONSE_SCHEMA, goneAnswer } from "../src/catalog.mjs";
 import { declareDiscoveryExtension, validateDiscoveryExtension } from "@x402/extensions/bazaar";
 import { SERVICES } from "../src/services.mjs";
 
@@ -54,6 +54,15 @@ test("the fund trace example shows what was sent to the address, and the cluster
   assert.equal(ex.exposure.result.signals.counterparties, g.distinctCounterparties);
   assert.equal(ex.exposure.result.signals.counterpartyDefinition, g.counterpartyDefinition);
   assert.match(g.counterpartyDefinition, /sent KAS to this address or received KAS from it/);
+});
+
+test("bare /call is gone and says where each service is", () => {
+  const a = goneAnswer("https://example.org");
+  assert.equal(a.ok, false);
+  assert.match(a.error, /gone.*you were not charged/);
+  assert.deepEqual(Object.keys(a.services).sort(), Object.keys(SERVICES).sort());
+  assert.equal(a.services.ask.url, "https://example.org/call/ask");
+  assert.equal(a.see, "https://example.org/openapi.json");
 });
 
 test("input schema, example and missing parameters", () => {

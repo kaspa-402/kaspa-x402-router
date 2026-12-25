@@ -145,6 +145,16 @@ export function openapiDocument({ baseUrl, prices, payOn, version = "1.0.0" }) {
   };
 }
 
+// What bare /call answers (410 Gone): where each service lives now.
+export function goneAnswer(baseUrl) {
+  return {
+    ok: false,
+    error: "this resource is gone: each service has its own address — you were not charged",
+    services: Object.fromEntries(Object.entries(SERVICE_INFO).map(([id, info]) => [id, { url: `${baseUrl}/call/${id}`, title: info.title }])),
+    see: `${baseUrl}/openapi.json`,
+  };
+}
+
 export function llmsTxt({ baseUrl, prices, payOn }) {
   const lines = [
     "# Kaspa x402 Router",
