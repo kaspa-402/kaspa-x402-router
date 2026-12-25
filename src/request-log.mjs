@@ -1,6 +1,7 @@
 // A record of the requests the router answers, so "did anyone come, and what happened" has an
 // answer. One JSON line per request to the paid routes and the discovery files:
-//   { ts, route, status, paid, network }
+//   { ts, route, status, paid, network, refused }
+// `refused` is there only when a payment was refused: at which stage and why (refused-payment.mjs).
 // `route` is the service, never the query: no question, address or other input is kept. Nothing
 // about the caller is kept either: no IP address, no wallet address, no user agent.
 import { mkdirSync, appendFileSync } from "node:fs";
@@ -28,10 +29,10 @@ export function paymentOf(headers = {}) {
   return typeof network === "string" && /^[a-z0-9]+:[A-Za-z0-9]{1,40}$/.test(network) ? { paid: true, network } : { paid: true };
 }
 
-export function requestRecord({ path, query, headers, status, now = Date.now(), services }) {
+export function requestRecord({ path, query, headers, status, now = Date.now(), services, refused }) {
   const route = routeOf(path, query, services);
   if (!route) return null;
-  return { ts: Math.floor(now / 1000), route, status, ...paymentOf(headers) };
+  return { ts: Math.floor(now / 1000), route, status, ...paymentOf(headers), ...(refused ? { refused } : {}) };
 }
 
 // Express middleware. A log that cannot be written never fails a request.
@@ -40,7 +41,7 @@ export function requestLogger({ file = requestLogPath(), services }) {
   return (req, res, next) => {
     const path = req.path, query = req.query; // as they are now: routers may rewrite them later
     res.on("finish", () => {
-      const rec = requestRecord({ path, query, headers: req.headers, status: res.statusCode, services });
+      const rec = requestRecord({ path, query, headers: req.headers, status: res.statusCode, services, refused: res.locals?.refused });
       if (!rec) return;
       try {
         if (!dirMade) { mkdirSync(dirname(file), { recursive: true }); dirMade = true; }

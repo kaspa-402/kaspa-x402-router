@@ -17,6 +17,7 @@ import { createLimiter, limitsFromEnv, ledgerPath, LimitExceeded } from "./limit
 import { acceptsFromEnv, networkName } from "./accepts.mjs";
 import { SERVICE_INFO, inputSchemaFor, exampleInputFor, hasExampleInput, missingParams, openapiDocument, llmsTxt } from "./catalog.mjs";
 import { requestLogger } from "./request-log.mjs";
+import { explainRefusedPayments } from "./refused-payment.mjs";
 import { OUTPUT_EXAMPLES } from "./output-examples.mjs";
 import { createUpstreamCheck, servicesOff } from "./upstream.mjs";
 import { createTargetHealth, served, FAILED_BASE_CALL } from "./target-health.mjs";
@@ -205,6 +206,8 @@ for (const [id, info] of Object.entries(SERVICE_INFO)) {
     } : {},
   };
 }
+// a refused payment is answered with its reason in the body, and logged (refused-payment.mjs)
+app.use(explainRefusedPayments());
 app.use(paymentMiddleware(routes, resourceServer));
 
 async function handleCall(service, params, res) {

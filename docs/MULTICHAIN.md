@@ -814,3 +814,17 @@ Before any listing payment, the owner asked for four things. Branch `fix/listing
   wallet (they said two and three). The address reports also answer an error, never zeros, when the
   chain data cannot be read; on the USDC path that is the router's "you were not charged" answer
   (proven with the data made to fail for one paid call).
+
+## 15. Record, 2026-12-25 (evening): the six listing payments, and a refusal with no reason
+
+Six services were paid once each through the live router, in USDC on Base, by the test buyer
+(`0xCB3f…9dd9`): `ask`, `research`, `exposure`, `ghost`, `cluster`, `redteam`. All six were served and
+settled ($0.82 in all, to the router's receiver). `reserve` is not declared (§14).
+
+The first attempt at `ask` was refused: 402, an empty body, no Kaspa payment made, no USDC moved.
+The reason was in a response header the buyer script did not print, and the router logged nothing.
+The same call two minutes later went through. **The cause of the refusal is not known.**
+
+Since then (branch `fix/refused-payment-reason`) a refused payment is answered with its reason in the
+body (`error`, `reason`, `stage`), written to the journal, and recorded in the request log as
+`refused`. Addresses are cut out of the reason: the log still keeps nothing about the caller.
