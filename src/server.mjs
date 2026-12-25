@@ -10,7 +10,7 @@ import { ExactEvmScheme } from "@x402/evm/exact/server";
 import { HTTPFacilitatorClient } from "@x402/core/server";
 import { declareDiscoveryExtension } from "@x402/extensions/bazaar";
 import { createFacilitatorConfig } from "@coinbase/x402";
-import { SERVICES, DEFAULT_USD, BASE_TARGETS, buildTargetUrl } from "./services.mjs";
+import { SERVICES, DEFAULT_USD, outboundTargets, buildTargetUrl } from "./services.mjs";
 import { refreshRate, rateInfo, rateState, costUsd, priceUsd, maxSompi } from "./pricing.mjs";
 import { payBaseService } from "./outbound.mjs";
 import { createLimiter, limitsFromEnv, ledgerPath, LimitExceeded } from "./limits.mjs";
@@ -19,6 +19,7 @@ import { SERVICE_INFO, inputSchemaFor, exampleInputFor, missingParams, openapiDo
 import { requestLogger } from "./request-log.mjs";
 import { OUTPUT_EXAMPLES } from "./output-examples.mjs";
 import { createUpstreamCheck, servicesOff } from "./upstream.mjs";
+import { createTargetHealth, served, FAILED_BASE_CALL } from "./target-health.mjs";
 config({ path: process.env.ENV_FILE || ".env" });
 
 const { EVM_ADDRESS, EVM_NETWORK, FACILITATOR_URL, PORT, KX402, KX402_CONFIG, ROUTER_SECRET } = process.env;
@@ -44,6 +45,10 @@ for (const a of ACCEPTS) resourceServer.register(a.network, new ExactEvmScheme()
 // Payout limits per call and per UTC day, for each corridor (limits.mjs). Bad values stop the start.
 const limiter = createLimiter({ file: ledgerPath(), limits: limitsFromEnv() });
 
+// The Base targets on offer, and whether each can be bought right now (target-health.mjs).
+const BASE_TARGETS = outboundTargets();
+const targetHealth = createTargetHealth({ targets: BASE_TARGETS, network: EVM_NETWORK, everyMs: Number(process.env.TARGET_CHECK_MIN || "10") * 60_000 });
+
 const app = express();
 // Behind the Cloudflare tunnel (TLS terminated upstream), so trust X-Forwarded-Proto/Host — otherwise
 // the x402 resource URL is built as http:// and the CDP bazaar won't catalog it.
@@ -64,6 +69,8 @@ app.get("/", (_req, res) =>
     // what one call to each Base target costs the router: with payoutLimits.outbound this tells a
     // collecting gateway's backend whether the router would still pay, before any KAS is asked
     outboundTargets: Object.fromEntries(Object.entries(BASE_TARGETS).map(([k, v]) => [k, v.usd])),
+    // whether each target can be bought right now; one that is off is refused before any KAS is asked
+    outboundTargetStatus: targetHealth.status(),
     network: EVM_NETWORK,
     receiver: EVM_ADDRESS,
     accepts: ACCEPTS.map((a) => ({ network: a.network, name: networkName(a.network), asset: "USDC", receiver: a.payTo })),
@@ -264,24 +271,38 @@ app.get("/outbound", async (req, res) => {
   } catch (e) {
     return res.status(400).json({ error: method === "POST" && bodyParam ? "invalid 'body' param (must be JSON)" : String(e.message) });
   }
+  // KAS was already collected upstream from here on: every refusal and failure below is written to
+  // the failed-outbound log and answered with an error status, so the collecting gateway records the
+  // payment as taken and not served. It must never read as a success.
+  const fail = (status, error, extra = {}) => {
+    logFailedOutbound({ target, status, error, ...(extra.base ? { baseStatus: extra.base.status } : {}) });
+    console.error("outbound failed (KAS already collected):", target, error);
+    return res.status(status).json({ ok: false, error, ...extra });
+  };
+  const health = targetHealth.status()[target];
+  if (!health.ok) return fail(503, "base target unavailable — base service not paid", { detail: health.reason });
   try {
     // The router's own limits on what it pays out on Base, per call and per day. Recorded before paying.
     limiter.reserve("outbound", t.usd, { target });
   } catch (e) {
     if (!(e instanceof LimitExceeded)) throw e;
-    // KAS was already collected upstream; nothing was paid on Base.
-    console.error("outbound refused (KAS already collected):", e.message);
-    return res.status(503).json({ ok: false, error: `router payout limit (per ${e.kind}) reached — base service not paid` });
+    return fail(503, `router payout limit (per ${e.kind}) reached — base service not paid`);
   }
+  let base;
   try {
     // Cap the spend at the target's whitelisted price so a service can't overcharge the outbound payer.
-    const base = await payBaseService(url, { method, body, maxUsd: t.usd });
-    res.json({ ok: true, via: "kaspa-x402-router (outbound)", target: url, base });
+    base = await payBaseService(url, { method, body, maxUsd: t.usd });
   } catch (e) {
-    // KAS was already collected upstream here. MVP surfaces the failure; refund is a TODO.
-    console.error("base payment failed (KAS already collected):", String(e).slice(0, 300));
-    res.status(502).json({ ok: false, error: "base payment failed", detail: String(e).slice(0, 300) });
+    targetHealth.paid(target, false);
+    return fail(FAILED_BASE_CALL, "base payment failed", { detail: String(e).slice(0, 300) });
   }
+  // The Base service answered, but not with a result (a 403 or a 500 after the payment was offered).
+  if (!served(base)) {
+    targetHealth.paid(target, false);
+    return fail(FAILED_BASE_CALL, `base service answered ${base.status} — no result`, { base });
+  }
+  targetHealth.paid(target, true);
+  res.json({ ok: true, via: "kaspa-x402-router (outbound)", target: url, base });
 });
 
 // Serialize KAS settlements: the payer spends a SINGLE UTXO, so concurrent calls would race to
@@ -302,6 +323,17 @@ function logFailedSettlement(rec) {
   try {
     mkdirSync(FAILED_LOG.replace(/\/[^/]+$/, ""), { recursive: true });
     appendFileSync(FAILED_LOG, JSON.stringify({ ts: Math.floor(Date.now() / 1000), ...rec }) + "\n");
+  } catch { /* best-effort */ }
+}
+
+// The same for the outbound corridor: Base calls that were refused or failed AFTER the collecting
+// gateway took the customer's KAS. The gateway's own failure list is the refund ledger; this file
+// lets the delivery watch check that list against what the router saw.
+const FAILED_OUTBOUND_LOG = process.env.HOME + "/.k402/router-failed-outbound.jsonl";
+function logFailedOutbound(rec) {
+  try {
+    mkdirSync(FAILED_OUTBOUND_LOG.replace(/\/[^/]+$/, ""), { recursive: true });
+    appendFileSync(FAILED_OUTBOUND_LOG, JSON.stringify({ ts: Math.floor(Date.now() / 1000), ...rec }) + "\n");
   } catch { /* best-effort */ }
 }
 
@@ -341,6 +373,9 @@ function payKaspa(url, maxSompi) {
 
 await refreshRate();
 setInterval(refreshRate, 60_000).unref();
+// the free check of every Base target: at the start, then whichever is due (target-health.mjs)
+targetHealth.probeDue();
+setInterval(() => targetHealth.probeDue(), 30_000).unref();
 if (!rateState().ok) console.error("starting without a usable KAS-USD rate — not quoting until one is available:", rateState().reason);
 
 app.listen(Number(PORT || 4402), () =>

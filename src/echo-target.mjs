@@ -21,9 +21,15 @@ const app = express();
 app.get("/", (_req, res) => res.json({ service: "base-echo (x402 test target)", price: "$0.01", payTo: PAYTO }));
 app.use(
   paymentMiddleware(
-    { "GET /echo": { accepts: { scheme: "exact", price: "$0.01", network: NET, payTo: PAYTO }, description: "echo the query", mimeType: "application/json" } },
+    {
+      "GET /echo": { accepts: { scheme: "exact", price: "$0.01", network: NET, payTo: PAYTO }, description: "echo the query", mimeType: "application/json" },
+      "GET /fail": { accepts: { scheme: "exact", price: "$0.01", network: NET, payTo: PAYTO }, description: "offers, then fails", mimeType: "application/json" },
+    },
     new x402ResourceServer(new HTTPFacilitatorClient(facilitator)).register(NET, new ExactEvmScheme()),
   ),
 );
 app.get("/echo", (req, res) => res.json({ service: "base-echo", echo: req.query, paidWith: "USDC on Base" }));
+// A target that offers like any other and fails once it is paid, to test the router's failure path.
+// The payment is not collected: the middleware cancels the settlement when the handler answers >= 400.
+app.get("/fail", (_req, res) => res.status(500).json({ error: "this test target always fails after payment" }));
 app.listen(Number(PORT), () => console.log(`base-echo x402 target on :${PORT} (payTo ${PAYTO}, network ${NET}, facilitator ${useCdp ? "CDP/mainnet" : FAC})`));

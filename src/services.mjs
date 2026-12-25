@@ -17,32 +17,35 @@ export const DEFAULT_USD = 0.2; // fallback price for an unrecognized service id
 // Whitelisted so a Kaspa caller can't make the router pay an arbitrary/expensive Base URL.
 // `usd` is the Base service's price — the collect gateway must charge KAS covering this + margin.
 export const BASE_TARGETS = {
-  echo: { url: process.env.ECHO_URL || "http://localhost:4403/echo", usd: 0.01 }, // local test target
-  // CoinGecko on-chain token price ($0.01, GET, Base mainnet). {contract} is a path param, validated
+  // `usd` is the price the router will pay at most; `probe` is an example input for the free check
+  // (target-health.mjs), sent unpaid. POST targets take their input as ?body=<json>.
+  // CoinGecko on-chain token price (GET, Base mainnet). {contract} is a path param, validated
   // against pathParams and substituted into the FIXED host/path — a caller can only fill the token
   // address, never redirect the request elsewhere. Extra flags (include_24hr_vol, …) ride as query.
   coingecko: {
     url: "https://pro-api.coingecko.com/api/v3/x402/onchain/simple/networks/base/token_price/{contract}",
     usd: 0.01,
     pathParams: { contract: /^0x[0-9a-fA-F]{40}$/ },
+    probe: { contract: "0x4200000000000000000000000000000000000006" },
   },
-
-  // --- agentic.market top-10 leaderboard imports (price = real probed 402 amount = the spend cap) ---
-  // Only services that fit the outbound gateway's KAS band (~0.5 KAS ≈ $0.014) are here. Excluded:
-  // Claude/Venice ($10) & Deepgram ($1) — need a higher-priced gateway; CoinMarketCap — 402 was
-  // malformed ($10B on BSC); ChatGPT /models — free (nothing to pay). POST targets take ?body=<json>.
-  tripadvisor: { url: "https://tripadvisor.x402.paysponge.com/api/v1/location/{locationId}/details", usd: 0.01, pathParams: { locationId: /^[0-9]{1,12}$/ } },
-  exa: { url: "https://api.exa.ai/contents", method: "POST", usd: 0.001 },
-  thegraph: { url: "https://gateway.thegraph.com/api/x402/subgraphs/id/{subgraph_id}", method: "POST", usd: 0.01, pathParams: { subgraph_id: /^[A-Za-z0-9]{20,80}$/ } },
-  alchemy: { url: "https://x402.alchemy.com/{chainNetwork}/v2", method: "POST", usd: 0.001, pathParams: { chainNetwork: /^[a-z0-9-]{3,30}$/ } },
-  parallel: { url: "https://parallelmpp.dev/api/search", method: "POST", usd: 0.01 },
-  perplexity: { url: "https://pplx.x402.paysponge.com/search", method: "POST", usd: 0.01 },
-
-  // --- higher tier (>$0.02): only reachable via the kaspa-402-outbound-hi gateway (tierMax 1.50) ---
-  // Deepgram speech-to-text ($1): POST {"url":"https://…/audio.wav"} (or audio bytes). Excluded still:
-  // Claude/Venice ($10) would need a third even-higher tier (~360 KAS/call) — impractical, left out.
-  deepgram: { url: "https://deepgram.x402.paysponge.com/v1/listen", method: "POST", usd: 1.00 },
+  exa: { url: "https://api.exa.ai/contents", method: "POST", usd: 0.001, probe: { body: { urls: ["https://example.com"] } } },
+  thegraph: {
+    url: "https://gateway.thegraph.com/api/x402/subgraphs/id/{subgraph_id}", method: "POST", usd: 0.01,
+    pathParams: { subgraph_id: /^[A-Za-z0-9]{20,80}$/ },
+    probe: { subgraph_id: "5zvR82QoaXYFyDEKLZ9t6v9adgnptxYpKpSbxtgVENFV", body: { query: "{ _meta { block { number } } }" } },
+  },
+  parallel: { url: "https://parallelmpp.dev/api/search", method: "POST", usd: 0.01, probe: { body: { query: "ping" } } },
+  perplexity: { url: "https://pplx.x402.paysponge.com/search", method: "POST", usd: 0.01, probe: { body: { query: "ping" } } },
+  // Taken out on 2026-12-25, each after real paid calls that returned nothing: tripadvisor (403 from
+  // its own backend), alchemy (500 "Internal error"), deepgram (offers only the "upto" scheme, which
+  // the router does not speak). A target comes back only after a paid call to it has been served.
 };
+
+// The targets this router offers. The test target (src/echo-target.mjs) is among them only while
+// ECHO_URL is set, which it is not in production: a paying customer has no use for an echo.
+export function outboundTargets(env = process.env) {
+  return env.ECHO_URL ? { ...BASE_TARGETS, echo: { url: env.ECHO_URL, usd: 0.01, probe: {} } } : BASE_TARGETS;
+}
 
 // Build the concrete target URL: substitute {placeholder} path params (each validated against the
 // target's pathParams regex, so the host/path stays fixed) and forward the rest as the query string.
