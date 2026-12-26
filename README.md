@@ -125,7 +125,7 @@ taken and not served. The test target (`src/echo-target.mjs`) is offered only wh
 - `src/pricing.mjs` — KAS-USD rate from several sources + the FX price formula
 - `src/limits.mjs` — payout limits per call and per day, with their ledger
 - `src/catalog.mjs` — what each service is: descriptions, parameters, `/openapi.json`, `/llms.txt`
-- `src/request-log.mjs` — one line per request to the paid routes (service, status, paid or not); nothing about the caller
+- `src/request-log.mjs` — one line per request to the paid routes (service, status, paid or not, how long it took); nothing about the caller, except whether a payment came from one of the operator's own addresses (`OWN_PAYERS`, a yes or no; the address is not kept)
 - `src/accepts.mjs` — the networks payment is taken on and the receiving address on each (`EXTRA_ACCEPTS`)
 - `src/rebalance.mjs`, `src/rebalance-plan.mjs` — KAS auto-rebalancer: sweeps all the payer's coins into one, leaving no change coin (`--dry` builds without submitting). Runs on a systemd timer; give its unit `TimeoutStartSec`. Needs a `kx402` checkout for the Kaspa SDK (`KX402_DIR`, default `~/kx402`)
 - `src/alert.mjs` — alerting: rebalancer stale/starved, float low, router down, failed settlements, payout limits (set `ALERT_WEBHOOK`); posts on a change, every 6 hours while it lasts, and when it clears

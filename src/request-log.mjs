@@ -1,6 +1,10 @@
 // A record of the requests the router answers, so "did anyone come, and what happened" has an
 // answer. One JSON line per request to the paid routes and the discovery files:
-//   { ts, route, status, paid, network, refused }
+//   { ts, route, status, paid, network, own, ms, refused }
+// `own` is on a paid request when the operator's own paying addresses are configured (OWN_PAYERS): true when the
+// payer is one of them, false when it is not. It is the only thing derived from the payer, so that the operator's
+// test and listing payments can be told from a buyer's; the payer's address itself is never written.
+// `ms` is how long the router took to answer.
 // `refused` is there only when a payment was refused: at which stage and why (refused-payment.mjs).
 // `route` is the service, never the query: no question, address or other input is kept. Nothing
 // about the caller is kept either: no IP address, no wallet address, no user agent.
@@ -20,28 +24,43 @@ export function routeOf(path, query = {}, services = {}) {
   return Object.hasOwn(services, id) ? `call:${id}` : "call:(unknown)";
 }
 
-// The payment header of x402 v2, or v1's: its presence, and for v2 the network the buyer chose.
-export function paymentOf(headers = {}) {
+// The operator's own paying addresses, from OWN_PAYERS (comma-separated). Empty: `own` is not recorded.
+export const ownPayers = (env = process.env) =>
+  new Set(String(env.OWN_PAYERS || "").split(",").map((a) => a.trim().toLowerCase()).filter(Boolean));
+
+// The payment header of x402 v2, or v1's: its presence, for v2 the network the buyer chose, and (when `own` holds
+// addresses) whether the payer is one of them. The payer is compared and dropped; it is not returned.
+export function paymentOf(headers = {}, own = new Set()) {
   const raw = headers["payment-signature"] ?? headers["x-payment"];
   if (!raw) return { paid: false };
-  let network;
-  try { network = JSON.parse(Buffer.from(String(raw), "base64").toString("utf8"))?.accepted?.network; } catch { /* not decodable: still a payment attempt */ }
-  return typeof network === "string" && /^[a-z0-9]+:[A-Za-z0-9]{1,40}$/.test(network) ? { paid: true, network } : { paid: true };
+  let network, payer;
+  try {
+    const p = JSON.parse(Buffer.from(String(raw), "base64").toString("utf8"));
+    network = p?.accepted?.network;
+    payer = p?.payload?.authorization?.from ?? p?.payload?.permit2Authorization?.from;
+  } catch { /* not decodable: still a payment attempt */ }
+  const out = { paid: true };
+  if (typeof network === "string" && /^[a-z0-9]+:[A-Za-z0-9]{1,40}$/.test(network)) out.network = network;
+  if (own.size && typeof payer === "string") out.own = own.has(payer.toLowerCase());
+  return out;
 }
 
-export function requestRecord({ path, query, headers, status, now = Date.now(), services, refused }) {
+export function requestRecord({ path, query, headers, status, now = Date.now(), services, refused, own, ms }) {
   const route = routeOf(path, query, services);
   if (!route) return null;
-  return { ts: Math.floor(now / 1000), route, status, ...paymentOf(headers), ...(refused ? { refused } : {}) };
+  return { ts: Math.floor(now / 1000), route, status, ...paymentOf(headers, own),
+    ...(Number.isFinite(ms) ? { ms: Math.round(ms) } : {}), ...(refused ? { refused } : {}) };
 }
 
 // Express middleware. A log that cannot be written never fails a request.
-export function requestLogger({ file = requestLogPath(), services }) {
+export function requestLogger({ file = requestLogPath(), services, own = ownPayers() }) {
   let dirMade = false;
   return (req, res, next) => {
     const path = req.path, query = req.query; // as they are now: routers may rewrite them later
+    const started = performance.now();
     res.on("finish", () => {
-      const rec = requestRecord({ path, query, headers: req.headers, status: res.statusCode, services, refused: res.locals?.refused });
+      const rec = requestRecord({ path, query, headers: req.headers, status: res.statusCode, services, refused: res.locals?.refused,
+        own, ms: performance.now() - started });
       if (!rec) return;
       try {
         if (!dirMade) { mkdirSync(dirname(file), { recursive: true }); dirMade = true; }

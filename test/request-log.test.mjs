@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { routeOf, paymentOf, requestRecord } from "../src/request-log.mjs";
+import { routeOf, paymentOf, requestRecord, ownPayers } from "../src/request-log.mjs";
 
 const services = { ask: {}, research: {} };
 const header = (o) => Buffer.from(JSON.stringify(o)).toString("base64");
@@ -36,4 +36,26 @@ test("a record holds the time, route, status and payment, and nothing about the 
   });
   assert.deepEqual(rec, { ts: 1_800_000_000, route: "call:ask", status: 402, paid: false });
   assert.doesNotMatch(JSON.stringify(rec), /secret|203\.0|agent/);
+});
+
+test("own: whether the payer is one of the operator's addresses, and never the address", () => {
+  const ours = "0x" + "ab".repeat(20), theirs = "0x" + "cd".repeat(20);
+  const own = ownPayers({ OWN_PAYERS: ` ${ours.toUpperCase().replace("0X", "0x")} , ` });
+  const pay = (from, extra = {}) => ({ "payment-signature": header({ accepted: { network: "eip155:8453" }, payload: { authorization: { from }, ...extra } }) });
+  assert.deepEqual(paymentOf(pay(ours), own), { paid: true, network: "eip155:8453", own: true });
+  assert.deepEqual(paymentOf(pay(theirs), own), { paid: true, network: "eip155:8453", own: false });
+  assert.deepEqual(paymentOf({ "payment-signature": header({ accepted: { network: "eip155:8453" }, payload: { permit2Authorization: { from: ours } } }) }, own),
+    { paid: true, network: "eip155:8453", own: true });
+  // no configured addresses, or a payment whose payer cannot be read: `own` is left out, not guessed
+  assert.deepEqual(paymentOf(pay(theirs)), { paid: true, network: "eip155:8453" });
+  assert.deepEqual(paymentOf({ "x-payment": "not base64 json" }, own), { paid: true });
+  assert.deepEqual(paymentOf({}, own), { paid: false });
+  const rec = requestRecord({ path: "/call/ask", query: {}, status: 200, now: 1_800_000_000_000, services, headers: pay(theirs), own, ms: 1234.6 });
+  assert.deepEqual(rec, { ts: 1_800_000_000, route: "call:ask", status: 200, paid: true, network: "eip155:8453", own: false, ms: 1235 });
+  assert.doesNotMatch(JSON.stringify(rec), /cdcd|abab/i);
+});
+
+test("ms is recorded when it is a number and left out otherwise", () => {
+  assert.equal(requestRecord({ path: "/call/ask", query: {}, status: 402, services, headers: {}, ms: 3.2 }).ms, 3);
+  assert.ok(!("ms" in requestRecord({ path: "/call/ask", query: {}, status: 402, services, headers: {} })));
 });
