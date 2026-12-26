@@ -15,8 +15,8 @@ import { refreshRate, rateInfo, rateState, costUsd, priceUsd, maxSompi } from ".
 import { payBaseService } from "./outbound.mjs";
 import { createLimiter, limitsFromEnv, ledgerPath, LimitExceeded } from "./limits.mjs";
 import { acceptsFromEnv, networkName } from "./accepts.mjs";
-import { SERVICE_INFO, inputSchemaFor, exampleInputFor, hasExampleInput, missingParams, openapiDocument, llmsTxt, goneAnswer } from "./catalog.mjs";
-import { requestLogger } from "./request-log.mjs";
+import { SERVICE_INFO, inputSchemaFor, exampleInputFor, hasExampleInput, missingParams, openapiDocument, llmsTxt, goneAnswer, unpaidBody } from "./catalog.mjs";
+import { requestLogger, typicalLatencyFromFile } from "./request-log.mjs";
 import { explainRefusedPayments } from "./refused-payment.mjs";
 import { OUTPUT_EXAMPLES } from "./output-examples.mjs";
 import { createUpstreamCheck, servicesOff } from "./upstream.mjs";
@@ -182,9 +182,16 @@ const routes = {
     mimeType: "application/json",
   },
 };
+// Typical latency per service, from the operator's own paid calls in the request log; read at start and hourly.
+let latency = typicalLatencyFromFile();
+setInterval(() => { latency = typicalLatencyFromFile(); }, 3_600_000).unref();
 for (const [id, info] of Object.entries(SERVICE_INFO)) {
   if (!SERVICES[id]) continue;
   routes[`GET /call/${id}`] = {
+    // The unpaid 402's body: what the call returns, how to call it, an example, and that a failed call is not
+    // charged (catalog.mjs unpaidBody). The offer in the PAYMENT-REQUIRED header is not touched by this.
+    unpaidResponseBody: () => ({ contentType: "application/json",
+      body: unpaidBody(id, info, { baseUrl: BASE_URL, exampleOutput: OUTPUT_EXAMPLES[id], typicalLatencyMs: latency[id] }) }),
     // FX pricing: the Kaspa service's cost in USDC at the live rate, plus the margin.
     accepts: acceptsAt(() => priceUsd(SERVICES[id].usd)),
     // A fixed, query-less resource URL: every payment for this service echoes the same resource, so a

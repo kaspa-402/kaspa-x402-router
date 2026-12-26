@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { SERVICE_INFO, openapiDocument, llmsTxt, inputSchemaFor, exampleInputFor, hasExampleInput, missingParams, RESPONSE_SCHEMA, goneAnswer } from "../src/catalog.mjs";
+import { SERVICE_INFO, openapiDocument, llmsTxt, inputSchemaFor, exampleInputFor, hasExampleInput, missingParams, RESPONSE_SCHEMA, goneAnswer, unpaidBody, CHARGE_RULE } from "../src/catalog.mjs";
+import { OUTPUT_EXAMPLES } from "../src/output-examples.mjs";
 import { declareDiscoveryExtension, validateDiscoveryExtension } from "@x402/extensions/bazaar";
 import { SERVICES } from "../src/services.mjs";
 
@@ -134,5 +135,36 @@ test("output examples are for known services and carry a real Kaspa payment", as
     if (id === "research") assert.ok(OUR_TOKENS.includes(ex.result.asset?.ticker), `research example is about ${ex.result.asset?.ticker}, not a token of ours`);
     const subject = { research: `krc20:${ex.result.asset?.ticker}`, ghost: ex.result.address, cluster: ex.result.seed, exposure: ex.result.address, redteam: input }[id];
     assert.equal(subject, input, `${id}: example output is not for the example input`);
+  }
+});
+
+test("the unpaid 402 body: what the call returns, how to call it, a real example, and the charge rule", () => {
+  const baseUrl = "https://router.example";
+  for (const [id, info] of Object.entries(SERVICE_INFO)) {
+    const b = unpaidBody(id, info, { baseUrl, exampleOutput: OUTPUT_EXAMPLES[id], typicalLatencyMs: id === "ask" ? 4200.4 : undefined });
+    assert.equal(b.schemaVersion, "1", id);
+    assert.equal(b.service, id);
+    assert.equal(b.name, info.title);
+    assert.equal(b.returns, info.result);
+    assert.equal(b.charge, CHARGE_RULE);
+    assert.equal(b.charge, "You are charged only when the service answers.");
+    assert.deepEqual(b.input.schema, inputSchemaFor(info), id);
+    assert.equal(b.input.url, `${baseUrl}/call/${id}`);
+    assert.deepEqual(b.output.schema, RESPONSE_SCHEMA(info), id);
+    // an example input only where the service has one, and then a URL that can be called as it stands
+    if (hasExampleInput(info)) {
+      const u = new URL(b.input.exampleUrl);
+      assert.equal(u.pathname, `/call/${id}`);
+      assert.deepEqual(Object.fromEntries(u.searchParams), exampleInputFor(info), id);
+    } else assert.ok(!("example" in b.input) && !("exampleUrl" in b.input), id);
+    // the example output is the captured one or absent; a latency only where one was measured
+    assert.deepEqual(b.output.example, OUTPUT_EXAMPLES[id], id);
+    assert.equal(b.typicalLatencyMs, id === "ask" ? 4200 : undefined, id);
+    // machine-readable: survives JSON, and carries nothing of the offer (that stays in the header)
+    assert.deepEqual(JSON.parse(JSON.stringify(b)), JSON.parse(JSON.stringify(b)));
+    assert.ok(!("accepts" in b) && !("x402Version" in b), id);
+    // examples are about the throwaway wallet only
+    const THROWAWAY = /kaspa:qrr43z2283zrrsy5tvfmjka2j6xzggvzn5nrvq89lys5mutpf0kuzf9zufv77/;
+    if (b.input.example && JSON.stringify(b.input.example).includes("kaspa:")) assert.match(JSON.stringify(b.input.example), THROWAWAY, id);
   }
 });

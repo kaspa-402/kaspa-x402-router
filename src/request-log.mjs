@@ -8,7 +8,7 @@
 // `refused` is there only when a payment was refused: at which stage and why (refused-payment.mjs).
 // `route` is the service, never the query: no question, address or other input is kept. Nothing
 // about the caller is kept either: no IP address, no wallet address, no user agent.
-import { mkdirSync, appendFileSync } from "node:fs";
+import { mkdirSync, appendFileSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
 
 export const requestLogPath = (env = process.env) => env.REQUEST_LOG || `${env.HOME}/.k402/router-requests.jsonl`;
@@ -69,4 +69,30 @@ export function requestLogger({ file = requestLogPath(), services, own = ownPaye
     });
     next();
   };
+}
+
+// Typical time to answer a paid call, per service: the median `ms` of the operator's own served paid calls
+// (`own: true`, status 200) in the log, over the last `days`. A service with fewer than `min` such calls has no
+// figure. → { ask: 4200, ... }
+export function typicalLatency(lines, { now = Date.now(), days = 30, min = 5 } = {}) {
+  const since = Math.floor(now / 1000) - days * 86400, by = {};
+  for (const r of lines) {
+    if (!r || r.own !== true || r.status !== 200 || !Number.isFinite(r.ms) || !(r.ts >= since) || !String(r.route).startsWith("call:")) continue;
+    (by[r.route.slice(5)] ??= []).push(r.ms);
+  }
+  const out = {};
+  for (const [svc, v] of Object.entries(by)) {
+    if (v.length < min) continue;
+    v.sort((a, b) => a - b);
+    out[svc] = Math.round(v.length % 2 ? v[(v.length - 1) / 2] : (v[v.length / 2 - 1] + v[v.length / 2]) / 2);
+  }
+  return out;
+}
+
+// The same, read from the log file. A log that cannot be read gives no figures.
+export function typicalLatencyFromFile(file = requestLogPath(), opts) {
+  try {
+    const lines = readFileSync(file, "utf8").split("\n").filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return null; } });
+    return typicalLatency(lines, opts);
+  } catch { return {}; }
 }
