@@ -26,4 +26,5 @@ what is open.
 - **Payout limits and the price rule are safety limits** (`src/limits.mjs`, `src/pricing.mjs`): never
   loosen them, or their tests, as a side effect of other work.
 - **The request log keeps nothing about the caller** (`src/request-log.mjs`): no IP address, wallet
-  address, user agent or request input. Keep it that way.
+  address, user agent or request input. Keep it that way. The one thing derived from a payer is `own`:
+  whether the payment came from one of the operator's own addresses (`OWN_PAYERS`), as true or false.
