@@ -124,7 +124,7 @@ taken and not served. The test target (`src/echo-target.mjs`) is offered only wh
 - `src/server.mjs` — the router (corridor #1 `/call` + corridor #2 collect `/outbound`)
 - `src/pricing.mjs` — KAS-USD rate from several sources + the FX price formula
 - `src/limits.mjs` — payout limits per call and per day, with their ledger
-- `src/catalog.mjs` — what each service is: descriptions, parameters, `/openapi.json`, `/llms.txt`
+- `src/catalog.mjs` — what each service is: descriptions, parameters, `/openapi.json`, `/llms.txt`, and the body of the unpaid 402 (what the call returns, input, output schema, a captured example, measured latency, the charge rule)
 - `src/request-log.mjs` — one line per request to the paid routes (service, status, paid or not, how long it took); nothing about the caller, except whether a payment came from one of the operator's own addresses (`OWN_PAYERS`, a yes or no; the address is not kept)
 - `src/accepts.mjs` — the networks payment is taken on and the receiving address on each (`EXTRA_ACCEPTS`)
 - `src/rebalance.mjs`, `src/rebalance-plan.mjs` — KAS auto-rebalancer: sweeps all the payer's coins into one, leaving no change coin (`--dry` builds without submitting). Runs on a systemd timer; give its unit `TimeoutStartSec`. Needs a `kx402` checkout for the Kaspa SDK (`KX402_DIR`, default `~/kx402`)

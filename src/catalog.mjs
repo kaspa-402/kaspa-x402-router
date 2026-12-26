@@ -93,6 +93,33 @@ export const inputSchemaFor = (info) => ({
 
 export const exampleInputFor = (info) => Object.fromEntries(Object.entries(info.params).filter(([, p]) => p.example !== undefined).map(([name, p]) => [name, p.example]));
 
+// The body of the unpaid 402: what an agent needs to decide, in one fixed, machine-readable object. The offer
+// itself stays where x402 puts it (the PAYMENT-REQUIRED header, with the catalog declaration); this adds to it
+// and changes nothing in it. `exampleOutput` is a real captured answer or absent; `typicalLatencyMs` is measured
+// from the operator's own paid calls or absent. Neither is ever invented.
+export const BODY_SCHEMA_VERSION = "1";
+export const CHARGE_RULE = "You are charged only when the service answers.";
+export function unpaidBody(id, info, { baseUrl, exampleOutput, typicalLatencyMs } = {}) {
+  const example = exampleInputFor(info);
+  const url = `${baseUrl}/call/${id}`;
+  return {
+    schemaVersion: BODY_SCHEMA_VERSION,
+    service: id,
+    name: info.title,
+    returns: info.result,
+    input: {
+      method: "GET",
+      url,
+      schema: inputSchemaFor(info),
+      ...(hasExampleInput(info) ? { example, exampleUrl: `${url}?${new URLSearchParams(example)}` } : {}),
+    },
+    output: { mimeType: "application/json", schema: RESPONSE_SCHEMA(info), ...(exampleOutput ? { example: exampleOutput } : {}) },
+    ...(Number.isFinite(typicalLatencyMs) ? { typicalLatencyMs: Math.round(typicalLatencyMs) } : {}),
+    charge: CHARGE_RULE,
+    payment: "x402: the offer is in the PAYMENT-REQUIRED header of this response.",
+  };
+}
+
 // A catalog accepts a declaration only when its example input satisfies its own schema, so a service
 // with a required parameter and no example for it cannot be declared (it is still sold and described
 // in /openapi.json and /llms.txt).

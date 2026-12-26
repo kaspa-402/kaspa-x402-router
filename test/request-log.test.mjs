@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { routeOf, paymentOf, requestRecord, ownPayers } from "../src/request-log.mjs";
+import { routeOf, paymentOf, requestRecord, ownPayers, typicalLatency } from "../src/request-log.mjs";
 
 const services = { ask: {}, research: {} };
 const header = (o) => Buffer.from(JSON.stringify(o)).toString("base64");
@@ -58,4 +58,18 @@ test("own: whether the payer is one of the operator's addresses, and never the a
 test("ms is recorded when it is a number and left out otherwise", () => {
   assert.equal(requestRecord({ path: "/call/ask", query: {}, status: 402, services, headers: {}, ms: 3.2 }).ms, 3);
   assert.ok(!("ms" in requestRecord({ path: "/call/ask", query: {}, status: 402, services, headers: {} })));
+});
+
+test("typical latency: the median of the operator's own served paid calls, and none without enough of them", () => {
+  const now = 1_800_000_000_000, ts = 1_800_000_000 - 3600;
+  const own = (route, ms, extra = {}) => ({ ts, route, status: 200, paid: true, own: true, ms, ...extra });
+  const lines = [
+    ...[900, 1000, 1100, 5000, 1200].map((ms) => own("call:ask", ms)),
+    ...[10, 20, 30, 40].map((ms) => own("call:ghost", ms)),                    // four: not enough
+    ...[1, 2, 3, 4, 5, 6].map((ms) => own("call:cluster", ms)),
+    own("call:ask", 1, { own: false }), own("call:ask", 1, { status: 424 }),   // a buyer's call, a failed call: not counted
+    own("call:ask", 1, { ts: ts - 40 * 86400 }), { ts, route: "call:ask", status: 402, paid: false, ms: 2 }, null,
+  ];
+  assert.deepEqual(typicalLatency(lines, { now }), { ask: 1100, cluster: 4 });
+  assert.deepEqual(typicalLatency([], { now }), {});
 });
