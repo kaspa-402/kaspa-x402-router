@@ -199,7 +199,10 @@ test("only the token report's result is at version 2, and its schema description
     if (id === "research") {
       assert.equal(info.resultVersion, "2");
       assert.match(d, /schemaVersion is "2" since 2026-12-27/);
-      assert.match(d, /top1Pct, top10Pct and top50Pct are shares of the supply that is not burned/);
+      assert.match(d, /top1Pct, top10Pct and top50Pct are shares of the supply that exists \(minted less burned\)/);
+      assert.match(d, /priceUsd is the price in USD \(in "1" it carried the index's price, which is in KAS\)/);
+      assert.match(d, /marketCapUsd is on the supply that exists/);
+      assert.match(d, /fullyDilutedUsd \(price times maximum supply\)/);
       assert.match(d, /facts\.burned/);
       assert.match(d, /"not assessed"/);
       assert.match(unpaidBody(id, info, { baseUrl: "https://router.example" }).output.schema.properties.result.description, /schemaVersion is "2"/);
