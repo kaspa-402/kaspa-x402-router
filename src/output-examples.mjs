@@ -1,5 +1,5 @@
 // Output examples for the catalogs: real answers, captured from real paid calls. Never invented.
-// The script review is from 2026-12-23; the three address reports are from 2026-12-27 and are about
+// The script review and the three address reports are from 2026-12-27; the address reports are about
 // a throwaway wallet made for these examples (four new addresses that paid each other a few KAS), so
 // no example is about, or names, anybody's working wallet. The only thing left out of an answer is
 // its written summary. A service without an entry here has no captured example and declares none.
@@ -7,21 +7,25 @@
 // token of the operator's own (none yet).
 export const OUTPUT_EXAMPLES = {
   "redteam": {
+    "schemaVersion": "1",
     "ok": true,
     "via": "kaspa-x402-router",
     "service": "redteam",
     "kaspaSettlement": {
       "network": "kaspa:mainnet",
-      "txid": "e407f1435b854c9047633902af6e607e36319a7c5f37fd7d64833c0408ce9038",
-      "amountKas": 9.09832009,
+      "txid": "6d50b6fb3c555b765a3e3ae562737619c28414e14c43902bc68f49d97c8a4cd3",
+      "amountKas": 8.28656946,
       "finality": "accepted",
-      "explorer": "https://explorer.kaspa.org/txs/e407f1435b854c9047633902af6e607e36319a7c5f37fd7d64833c0408ce9038"
+      "explorer": "https://explorer.kaspa.org/txs/6d50b6fb3c555b765a3e3ae562737619c28414e14c43902bc68f49d97c8a4cd3"
     },
     "result": {
+      "schemaVersion": "1",
       "input": {
         "mode": "hex",
-        "bytes": 1
+        "bytes": 1,
+        "sha256": "4ae81572f06e1b88fd5ced7a1a000945432e83e1551e6f721ee9c00b8cc33260"
       },
+      "compiled": null,
       "opcodeProfile": {
         "scriptBytes": 1,
         "totalOps": 1,
@@ -51,7 +55,9 @@ export const OUTPUT_EXAMPLES = {
         "info": 1
       },
       "reviewPosture": "high-severity footguns present — review before deploy",
-      "disclaimer": "Heuristic static LINTER, not an audit. Flags known Kaspa covenant footguns for review; a clean scan is not a proof of safety, and a flag is not a proof of vulnerability. No exploit paths are produced."
+      "disclaimer": "Heuristic static LINTER, not an audit. Flags known Kaspa covenant footguns for review; a clean scan is not a proof of safety, and a flag is not a proof of vulnerability. No exploit paths are produced.",
+      "source": "covenant-redteam",
+      "generatedAt": "2026-12-27T03:21:46Z"
     }
   },
   "ghost": {
