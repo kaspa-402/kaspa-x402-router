@@ -19,7 +19,7 @@ import { SERVICE_INFO, inputSchemaFor, exampleInputFor, hasExampleInput, missing
 import { requestLogger, typicalLatencyFromFile } from "./request-log.mjs";
 import { explainRefusedPayments } from "./refused-payment.mjs";
 import { OUTPUT_EXAMPLES } from "./output-examples.mjs";
-import { createUpstreamCheck, servicesOff } from "./upstream.mjs";
+import { createUpstreamCheck, servicesOff, createInputCheck, gatewayRequestUrl, badInputAnswer } from "./upstream.mjs";
 import { createTargetHealth, served, FAILED_BASE_CALL } from "./target-health.mjs";
 config({ path: process.env.ENV_FILE || ".env" });
 
@@ -108,6 +108,17 @@ async function unavailable(id) {
   return up.ok ? null : up.reason;
 }
 
+// An input the Kaspa service refuses (upstream.mjs createInputCheck) is refused here with its reason, as a 400,
+// before the buyer is asked to pay; a paid request stops here too, before its payment is settled.
+const inputRefusal = createInputCheck();
+async function refusedInput(id, query, res) {
+  const url = gatewayRequestUrl(SERVICES[id].url, SERVICE_INFO[id], query);
+  const reason = url ? await inputRefusal(url) : null;
+  if (!reason) return false;
+  res.status(400).json(badInputAnswer(reason));
+  return true;
+}
+
 function refusedBeforeGate(svc, res) {
   const rate = rateState();
   if (!rate.ok) {
@@ -139,6 +150,7 @@ app.get("/call/:service", async (req, res, next) => {
     res.set("retry-after", "300");
     return res.status(503).json({ error: `service '${req.params.service}' is not available right now — no payment is asked`, detail: why });
   }
+  if (await refusedInput(req.params.service, req.query, res)) return;
   next();
 });
 
@@ -156,6 +168,7 @@ app.get("/call", async (req, res, next) => {
       res.set("retry-after", "300");
       return res.status(503).json({ error: `service '${svc}' is not available right now — no payment is asked`, detail: why });
     }
+    if (SERVICE_INFO[svc] && await refusedInput(svc, req.query, res)) return;
   } else {
     const choices = Object.keys(SERVICES).join(", ");
     if (svc !== undefined) return res.status(400).json({ error: `unknown service '${svc}'; choose one of: ${choices}` });

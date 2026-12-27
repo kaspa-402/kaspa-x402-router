@@ -33,3 +33,50 @@ export function createUpstreamCheck(opts = {}) {
     return result;
   };
 }
+
+// Would the Kaspa service refuse this input? The gateways refuse an input they cannot serve before asking for
+// payment: 400 with { error: "bad_input", detail } (an address of the wrong kind, a question that is not about
+// Kaspa). The router asks the gateway the buyer's own request, unpaid, and passes such a refusal on, so the buyer
+// is told why and is never asked to pay for it. Only that answer counts: anything else (the 402 offer, an outage)
+// is not a refusal of the input, and availability is the other check's business. Answers are kept for a short
+// time, so the unpaid request and the paid one that follows it ask once.
+// opts: { fetchImpl, now, ttlMs, timeoutMs, max }
+export function createInputCheck(opts = {}) {
+  const fetchImpl = opts.fetchImpl ?? fetch;
+  const now = opts.now ?? Date.now;
+  const ttlMs = opts.ttlMs ?? 30_000;
+  const timeoutMs = opts.timeoutMs ?? 6_000;
+  const max = opts.max ?? 500;
+  const seen = new Map(); // url → { at, detail }
+
+  // → null, or the gateway's reason for refusing the input
+  return async function refusal(url) {
+    const hit = seen.get(url);
+    if (hit && now() - hit.at < ttlMs) return hit.detail;
+    let detail = null;
+    try {
+      const r = await fetchImpl(url, { method: "GET", redirect: "error", signal: AbortSignal.timeout(timeoutMs) });
+      if (r.status === 400) {
+        const body = await r.json().catch(() => null);
+        if (body?.error === "bad_input") detail = tidy(body.detail) ?? "the input cannot be served";
+      }
+    } catch { /* no answer: not a refusal of the input */ }
+    if (seen.size >= max) seen.delete(seen.keys().next().value);
+    seen.set(url, { at: now(), detail });
+    return detail;
+  };
+}
+
+// One line of plain text, fit to show a buyer.
+const tidy = (text) => String(text ?? "").replace(/[^\x20-\x7e\u00a0-\uffff]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 300) || null;
+
+// The gateway URL for a buyer's request: the service's declared parameters only, and null when none is given
+// (an unpaid probe without input has nothing to refuse).
+export function gatewayRequestUrl(serviceUrl, info, query = {}) {
+  const given = Object.keys(info?.params ?? {}).filter((name) => String(query?.[name] ?? "").trim() !== "");
+  if (!given.length) return null;
+  return `${serviceUrl}?${new URLSearchParams(given.map((name) => [name, String(query[name])]))}`;
+}
+
+// What the buyer is told.
+export const badInputAnswer = (reason) => ({ ok: false, error: "this request cannot be served — you were not charged", reason });
