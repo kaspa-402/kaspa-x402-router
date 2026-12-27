@@ -67,9 +67,13 @@ export const SERVICE_INFO = {
 
 // The answer every call returns, whatever the service: the service's own result and the receipt
 // of the Kaspa payment the router made for it.
+// The version of the paid answer's fields. Under one version, names are only ever added: a name that is there
+// keeps its meaning. The service's own result carries its own schemaVersion beside this one.
+export const ANSWER_SCHEMA_VERSION = "1";
 export const RESPONSE_SCHEMA = (info) => ({
   type: "object",
   properties: {
+    schemaVersion: { type: "string", description: "Version of these field names; names are only added within a version" },
     ok: { type: "boolean" },
     via: { type: "string", description: "always kaspa-x402-router" },
     kaspaSettlement: {
@@ -80,7 +84,10 @@ export const RESPONSE_SCHEMA = (info) => ({
         finality: { type: "string" }, explorer: { type: "string" },
       },
     },
-    result: { type: "object", description: info.result },
+    result: {
+      type: "object",
+      description: `${info.result}. It carries its own schemaVersion; where it reads the chain, readAt (DAA score, chain time, timestamp) says where the chain stood, and the transaction ids behind each claim are listed beside it.`,
+    },
   },
   required: ["ok", "result"],
 });

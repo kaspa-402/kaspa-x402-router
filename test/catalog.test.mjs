@@ -168,3 +168,27 @@ test("the unpaid 402 body: what the call returns, how to call it, a real example
     if (b.input.example && JSON.stringify(b.input.example).includes("kaspa:")) assert.match(JSON.stringify(b.input.example), THROWAWAY, id);
   }
 });
+
+test("the address examples can be checked: a version, where the chain stood, and the transactions behind each claim", () => {
+  const txid = /^[0-9a-f]{64}$/;
+  for (const id of ["exposure", "cluster", "ghost"]) {
+    const ex = OUTPUT_EXAMPLES[id], r = ex.result;
+    assert.equal(ex.schemaVersion, "1", id);
+    assert.equal(r.schemaVersion, "1", id);
+    assert.ok(Number.isInteger(r.readAt.daaScore) && r.readAt.daaScore > 0, id);
+    assert.match(r.readAt.blockTime, /^\d{4}-\d\d-\d\dT/, id);
+    assert.match(r.readAt.timestamp, /^\d{4}-\d\d-\d\dT/, id);
+  }
+  const e = OUTPUT_EXAMPLES.exposure.result;
+  assert.match(e.exposureBasis, /judgement.*not proof/);
+  for (const l of e.signals.linkedEvidence) { assert.ok(e.signals.linkedSample.includes(l.address)); assert.ok(l.txids.length && l.txids.every((t) => txid.test(t))); }
+  for (const f of e.findings) assert.ok(Array.isArray(f.evidence) && f.evidence.every((t) => txid.test(t)));
+  const c = OUTPUT_EXAMPLES.cluster.result;
+  assert.match(c.entityBasis, /not a statement of ownership and not proof/);
+  for (const m of c.members) assert.equal("linkedBy" in m, !m.isSeed, "every member but the seed says what ties it in");
+  for (const m of c.members.filter((m) => !m.isSeed)) assert.ok(m.linkedBy.txids.every((t) => txid.test(t)) && c.members.some((x) => x.address === m.linkedBy.member));
+  const g = OUTPUT_EXAMPLES.ghost.result;
+  for (const row of [...g.topSources, ...g.topDestinations]) assert.ok(row.txids.length === row.txCount && row.txids.every((t) => txid.test(t)));
+  // the declared answer schema names the version
+  assert.equal(RESPONSE_SCHEMA(SERVICE_INFO.exposure).properties.schemaVersion.type, "string");
+});
