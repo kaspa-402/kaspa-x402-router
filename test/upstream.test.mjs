@@ -76,3 +76,45 @@ test("the gateway is asked the declared parameters only, and not at all without 
 test("the buyer is told why, and that nothing was charged", () => {
   assert.deepEqual(badInputAnswer("not about Kaspa"), { ok: false, error: "this request cannot be served — you were not charged", reason: "not about Kaspa" });
 });
+
+test("a flood of requests with input cannot cost more than the budget", async () => {
+  const calls = { n: 0 }; let t = Date.UTC(2026, 11, 27, 0, 0, 0);
+  const refusal = createInputCheck({ fetchImpl: gw(400, { error: "bad_input", detail: "no" }, calls), now: () => t, perMinute: 3, perDay: 5, max: 10_000 });
+  // a minute of distinct requests: three are asked, the rest are not checked (and so not refused here)
+  const first = [];
+  for (let i = 0; i < 10; i++) first.push(await refusal(`https://gw/exact?q=${i}`));
+  assert.deepEqual(first, ["no", "no", "no", null, null, null, null, null, null, null]);
+  assert.equal(calls.n, 3);
+  // the next minute brings three more, up to the day's five
+  t += 60_000;
+  for (let i = 10; i < 20; i++) await refusal(`https://gw/exact?q=${i}`);
+  assert.equal(calls.n, 5);
+  t += 3_600_000;
+  for (let i = 20; i < 2020; i++) await refusal(`https://gw/exact?q=${i}`);
+  assert.equal(calls.n, 5, "2,000 more distinct requests in the same day ask nothing");
+  assert.deepEqual(refusal.usage(), { askedToday: 5, skippedToday: 2015, perDay: 5, perMinute: 3 });
+  // an answer already held is still given without spending anything
+  t = Date.UTC(2026, 11, 27, 0, 1, 30);
+  assert.equal(await refusal("https://gw/exact?q=11"), "no");
+  // the budget is the UTC day's, like the gateways' allowance
+  t = Date.UTC(2026, 11, 28, 0, 0, 1);
+  assert.equal(await refusal("https://gw/exact?q=new-day"), "no");
+  assert.equal(calls.n, 6);
+  assert.deepEqual(refusal.usage(), { askedToday: 1, skippedToday: 0, perDay: 5, perMinute: 3 });
+});
+
+test("defaults: an answer is kept five minutes; 30 a minute and 2,000 a day; availability is asked once a minute", async () => {
+  const calls = { n: 0 }; let t = Date.UTC(2026, 11, 27, 12, 0, 0);
+  const refusal = createInputCheck({ fetchImpl: gw(402, {}, calls), now: () => t });
+  await refusal("https://gw/exact?q=a"); t += 299_000; await refusal("https://gw/exact?q=a");
+  assert.equal(calls.n, 1);
+  t += 2_000; await refusal("https://gw/exact?q=a");
+  assert.equal(calls.n, 2);
+  assert.deepEqual([refusal.usage().perMinute, refusal.usage().perDay], [30, 2000]);
+  const up = { n: 0 }; let u = 0;
+  const selling = createUpstreamCheck({ fetchImpl: async () => { up.n++; return { status: 402 }; }, now: () => u });
+  await selling("https://gw/exact"); u = 59_000; await selling("https://gw/exact");
+  assert.equal(up.n, 1);
+  u = 61_000; await selling("https://gw/exact");
+  assert.equal(up.n, 2);
+});
