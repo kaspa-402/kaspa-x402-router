@@ -72,6 +72,8 @@ app.get("/", (_req, res) =>
     outboundTargets: Object.fromEntries(Object.entries(BASE_TARGETS).map(([k, v]) => [k, v.usd])),
     // whether each target can be bought right now; one that is off is refused before any KAS is asked
     outboundTargetStatus: targetHealth.status(),
+    // the unpaid input checks asked of the gateways today, and how many were skipped because the budget was spent
+    inputChecks: inputRefusal.usage(),
     network: EVM_NETWORK,
     receiver: EVM_ADDRESS,
     accepts: ACCEPTS.map((a) => ({ network: a.network, name: networkName(a.network), asset: "USDC", receiver: a.payTo })),
@@ -99,7 +101,7 @@ app.get("/llms.txt", (_req, res) => {
 // sources that disagree, stop every call), and no call the payout limits would refuse — said before
 // the buyer signs anything. Returns true when it has answered.
 const OFF = servicesOff();
-const selling = createUpstreamCheck();
+const selling = createUpstreamCheck({ ttlMs: Number(process.env.UPSTREAM_TTL_S || "60") * 1000 });
 // A service is offered only while its Kaspa gateway is itself offering: switched off by hand
 // (SERVICES_OFF), or a gateway that answers anything but its 402, means 503 here and no payment asked.
 async function unavailable(id) {
@@ -110,7 +112,11 @@ async function unavailable(id) {
 
 // An input the Kaspa service refuses (upstream.mjs createInputCheck) is refused here with its reason, as a 400,
 // before the buyer is asked to pay; a paid request stops here too, before its payment is settled.
-const inputRefusal = createInputCheck();
+const inputRefusal = createInputCheck({
+  ttlMs: Number(process.env.INPUT_CHECK_TTL_S || "300") * 1000,
+  perMinute: Number(process.env.INPUT_CHECKS_PER_MIN || "30"),
+  perDay: Number(process.env.INPUT_CHECKS_PER_DAY || "2000"),
+});
 async function refusedInput(id, query, res) {
   const url = gatewayRequestUrl(SERVICES[id].url, SERVICE_INFO[id], query);
   const reason = url ? await inputRefusal(url) : null;
