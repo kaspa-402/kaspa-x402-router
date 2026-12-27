@@ -9,6 +9,7 @@
 import fs from "node:fs";
 import { createRequire } from "node:module";
 import { planRebalance } from "./rebalance-plan.mjs";
+import { acquireWalletLock } from "./payer-lock.mjs";
 
 const DRY = process.argv.includes("--dry");
 const KX402_DIR = process.env.KX402_DIR || process.env.HOME + "/kx402";
@@ -41,7 +42,7 @@ const amtOf = (e) => BigInt(e.amount ?? e.entry?.amount ?? 0);
 const STATUS_FILE = process.env.HOME + "/.k402/rebalance-status.json";
 const st = { ts: Math.floor(Date.now() / 1000), action: "error", error: null, minKas: Number(MIN_UTXO) / 1e8, payerLargestKas: null, payerTotalKas: null, payerUtxos: null, txid: null };
 
-let rpc;
+let rpc, lock;
 try {
   // Take the first node that connects and answers. A node can accept the socket and then never
   // answer, and the SDK's own connect timeout does not always fire, so each attempt is raced
@@ -64,6 +65,14 @@ try {
   }
   if (!rpc) throw new Error(`no usable node (${last})`);
 
+  // One spender of the payer's coins at a time (payer-lock.mjs): a payment in flight has spent the coin this run
+  // would read, and a sweep in flight has spent the coin a payment would pick. A busy payer is not an error: the
+  // next run looks again.
+  if (!DRY) {
+    try { lock = await acquireWalletLock(payerAddr, { who: "the rebalancer", waitMs: 45_000 }); }
+    catch (e) { st.action = "busy"; console.log(ts(), `payer busy — nothing done this run (${String(e.message)})`); }
+  }
+  if (!DRY && !lock) throw Object.assign(new Error("busy"), { busy: true });
   const { entries: payerUtxos } = await rpc.getUtxosByAddresses([payerAddr]);
   const { entries: payeeUtxos } = await rpc.getUtxosByAddresses([payeeAddr]);
   const payerLargest = payerUtxos.reduce((m, e) => (amtOf(e) > m ? amtOf(e) : m), 0n);
@@ -99,16 +108,25 @@ try {
     } else {
       let txid;
       for (const tx of transactions) { tx.sign([payerPriv, payeePriv]); txid = String(await tx.submit(rpc)); console.log(ts(), `  submitted ${txid}`); }
+      // The lock is kept until the node shows the new coin: before that a payment would pick a coin this sweep spent.
+      for (let i = 0; i < 60; i++) {
+        const { entries } = await rpc.getUtxosByAddresses([payerAddr]);
+        if (entries.some((e) => String(e.outpoint?.transactionId ?? e.entry?.outpoint?.transactionId) === txid)) break;
+        await new Promise((r) => setTimeout(r, 500));
+      }
       st.action = "rebalanced";
       st.txid = txid;
       console.log(ts(), `done — ${transactions.length} tx(s), final ${txid}`);
     }
   }
 } catch (e) {
-  st.error = String(e?.message ?? e).slice(0, 300);
-  console.error(ts(), "ERR", st.error);
-  process.exitCode = 1;
+  if (!e?.busy) {
+    st.error = String(e?.message ?? e).slice(0, 300);
+    console.error(ts(), "ERR", st.error);
+    process.exitCode = 1;
+  }
 } finally {
+  lock?.release();
   clearTimeout(deadline);
   await rpc?.disconnect().catch(() => {});
   if (!DRY) {

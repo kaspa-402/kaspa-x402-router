@@ -3,7 +3,6 @@
 // Kaspa side: shells out to kx402 (our KAS payer) to pay the target gateway and returns its result.
 import { config } from "dotenv";
 import express from "express";
-import { spawn } from "node:child_process";
 import { mkdirSync, appendFileSync } from "node:fs";
 import { paymentMiddleware, x402ResourceServer } from "@x402/express";
 import { ExactEvmScheme } from "@x402/evm/exact/server";
@@ -19,6 +18,7 @@ import { SERVICE_INFO, inputSchemaFor, exampleInputFor, hasExampleInput, missing
 import { requestLogger, typicalLatencyFromFile } from "./request-log.mjs";
 import { explainRefusedPayments } from "./refused-payment.mjs";
 import { CLIENT_GONE, GONE_NOT_CHARGED } from "./delivery.mjs";
+import { createKasPayer } from "./kas-payer.mjs";
 import { OUTPUT_EXAMPLES } from "./output-examples.mjs";
 import { createUpstreamCheck, servicesOff, createInputCheck, gatewayRequestUrl, badInputAnswer } from "./upstream.mjs";
 import { createTargetHealth, served, FAILED_BASE_CALL } from "./target-health.mjs";
@@ -387,39 +387,11 @@ function logFailedOutbound(rec) {
   } catch { /* best-effort */ }
 }
 
-// Shell out to kx402 (structured --json) to pay the Kaspa gateway; return { result, settlement }
-// where settlement is a verifiable receipt of the KAS leg (txid + amount + finality).
-// kx402 refuses an offer above `maxSompi` before it builds a transaction.
-function payKaspa(url, maxSompi) {
-  return new Promise((resolve, reject) => {
-    const p = spawn(process.execPath, [KX402, "pay", url, "--json", "--config-file", KX402_CONFIG, "--max", String(maxSompi)], { timeout: 180000 });
-    let out = "", err = "";
-    p.stdout.on("data", (d) => (out += d));
-    p.stderr.on("data", (d) => (err += d));
-    p.on("close", (code) => {
-      let r;
-      try { r = JSON.parse(out); } catch {
-        return reject(new Error((err || out).slice(-300) || `kx402 exited ${code}: no JSON`));
-      }
-      if (!(r.status >= 200 && r.status < 300)) {
-        return reject(new Error(`kaspa gateway ${r.status}: ${JSON.stringify(r.body).slice(0, 200)}`));
-      }
-      // settlement txid from the gateway's PAYMENT-RESPONSE header if present, else the payer's broadcast txid
-      const txid = r.settlement?.transaction || r.txid || null;
-      const settlement = txid
-        ? {
-            network: "kaspa:mainnet",
-            txid,
-            amountKas: r.offer?.amount ? Number(r.offer.amount) / 1e8 : null,
-            finality: r.settlement?.finality || "accepted",
-            explorer: `https://explorer.kaspa.org/txs/${txid}`,
-          }
-        : null;
-      resolve({ result: r.body?.result ?? r.body, settlement });
-    });
-    p.on("error", reject);
-  });
-}
+// Pay the Kaspa gateway with kx402: one kx402 kept open for all payments (kas-payer.mjs). → { result, settlement },
+// where settlement is a verifiable receipt of the KAS leg (txid + amount + finality). kx402 refuses an offer above
+// `maxSompi` before it builds a transaction, and holds the payer wallet's lock while it spends (payer-lock.mjs).
+const kasPayer = createKasPayer({ kx402: KX402, configFile: KX402_CONFIG });
+const payKaspa = (url, maxSompi) => kasPayer.pay(url, maxSompi);
 
 await refreshRate();
 setInterval(refreshRate, 60_000).unref();
