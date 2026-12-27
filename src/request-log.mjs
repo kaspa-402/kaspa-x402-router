@@ -1,15 +1,18 @@
 // A record of the requests the router answers, so "did anyone come, and what happened" has an
 // answer. One JSON line per request to the paid routes and the discovery files:
-//   { ts, route, status, paid, network, own, ms, refused }
+//   { ts, route, status, paid, network, own, ms, refused, undelivered }
 // `own` is on a paid request when the operator's own paying addresses are configured (OWN_PAYERS): true when the
 // payer is one of them, false when it is not. It is the only thing derived from the payer, so that the operator's
 // test and listing payments can be told from a buyer's; the payer's address itself is never written.
 // `ms` is how long the router took to answer.
 // `refused` is there only when a payment was refused: at which stage and why (refused-payment.mjs).
+// `undelivered` is there only when the answer was not sent, and says why (delivery.mjs): the buyer had gone before a
+// paid call was settled (not charged), the answer failed to go out after settlement, or an unpaid caller hung up.
 // `route` is the service, never the query: no question, address or other input is kept. Nothing
 // about the caller is kept either: no IP address, no wallet address, no user agent.
 import { mkdirSync, appendFileSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
+import { watchDelivery, unsentOutcome, logUndelivered } from "./delivery.mjs";
 
 export const requestLogPath = (env = process.env) => env.REQUEST_LOG || `${env.HOME}/.k402/router-requests.jsonl`;
 
@@ -45,28 +48,35 @@ export function paymentOf(headers = {}, own = new Set()) {
   return out;
 }
 
-export function requestRecord({ path, query, headers, status, now = Date.now(), services, refused, own, ms }) {
+export function requestRecord({ path, query, headers, status, now = Date.now(), services, refused, own, ms, undelivered }) {
   const route = routeOf(path, query, services);
   if (!route) return null;
   return { ts: Math.floor(now / 1000), route, status, ...paymentOf(headers, own),
-    ...(Number.isFinite(ms) ? { ms: Math.round(ms) } : {}), ...(refused ? { refused } : {}) };
+    ...(Number.isFinite(ms) ? { ms: Math.round(ms) } : {}), ...(refused ? { refused } : {}),
+    ...(undelivered ? { undelivered } : {}) };
 }
 
-// Express middleware. A log that cannot be written never fails a request.
-export function requestLogger({ file = requestLogPath(), services, own = ownPayers() }) {
+// Express middleware. A log that cannot be written never fails a request. The line is written when the answer has
+// been sent, or when it was ready and the caller had gone. `res.locals.clientGone()` tells a handler whether the
+// caller's connection has closed; `onUnsentSettled` is told of an answer not sent after its payment settled.
+export function requestLogger({ file = requestLogPath(), services, own = ownPayers(), onUnsentSettled = logUndelivered }) {
   let dirMade = false;
   return (req, res, next) => {
     const path = req.path, query = req.query; // as they are now: routers may rewrite them later
     const started = performance.now();
-    res.on("finish", () => {
+    const delivery = watchDelivery(res, ({ sent }) => {
+      const unsent = sent ? {} : unsentOutcome({ paid: paymentOf(req.headers).paid, status: res.statusCode, noted: res.locals?.undelivered,
+        getHeader: (name) => res.getHeader(name) });
       const rec = requestRecord({ path, query, headers: req.headers, status: res.statusCode, services, refused: res.locals?.refused,
-        own, ms: performance.now() - started });
+        own, ms: performance.now() - started, undelivered: unsent.undelivered });
       if (!rec) return;
+      if (unsent.settlement) { try { onUnsentSettled({ route: rec.route, settlement: unsent.settlement }); } catch { /* best-effort */ } }
       try {
         if (!dirMade) { mkdirSync(dirname(file), { recursive: true }); dirMade = true; }
         appendFileSync(file, JSON.stringify(rec) + "\n");
       } catch { /* best-effort */ }
     });
+    res.locals.clientGone = delivery.gone;
     next();
   };
 }

@@ -18,6 +18,7 @@ import { acceptsFromEnv, networkName } from "./accepts.mjs";
 import { SERVICE_INFO, inputSchemaFor, exampleInputFor, hasExampleInput, missingParams, openapiDocument, llmsTxt, goneAnswer, unpaidBody, ANSWER_SCHEMA_VERSION } from "./catalog.mjs";
 import { requestLogger, typicalLatencyFromFile } from "./request-log.mjs";
 import { explainRefusedPayments } from "./refused-payment.mjs";
+import { CLIENT_GONE, GONE_NOT_CHARGED } from "./delivery.mjs";
 import { OUTPUT_EXAMPLES } from "./output-examples.mjs";
 import { createUpstreamCheck, servicesOff, createInputCheck, gatewayRequestUrl, badInputAnswer } from "./upstream.mjs";
 import { createTargetHealth, served, FAILED_BASE_CALL } from "./target-health.mjs";
@@ -254,9 +255,16 @@ async function handleCall(service, params, res) {
     // payout is recorded before it is made, and kx402 is told the most KAS it may pay for it.
     const cost = costUsd(svc.usd);
     const cap = maxSompi(svc.usd);
-    const { result, settlement } = await payKaspaSerial(targetUrl, cap, () => limiter.reserve("inbound", cost, { service, maxSompi: String(cap) }));
+    const { result, settlement } = await payKaspaSerial(targetUrl, cap, () => {
+      if (res.locals.clientGone?.()) throw new ClientGone(); // gone while waiting for its turn: nothing is paid on either side
+      limiter.reserve("inbound", cost, { service, maxSompi: String(cap) });
+    });
+    // The payment is settled when this handler has answered. A buyer whose connection has closed by now would be
+    // charged for an answer nobody receives, so the answer is an error status instead: that cancels the settlement.
+    if (res.locals.clientGone?.()) return goneNotCharged(res, service, true);
     res.json({ schemaVersion: ANSWER_SCHEMA_VERSION, ok: true, via: "kaspa-x402-router", service, kaspaSettlement: settlement, result });
   } catch (e) {
+    if (e instanceof ClientGone) return goneNotCharged(res, service, false);
     if (e instanceof LimitExceeded || e.name === "RateUnavailable") {
       // Nothing was paid. A >=400 answer cancels the USDC settlement, so the buyer is not charged.
       console.error("call refused before the KAS leg:", e.message);
@@ -272,6 +280,15 @@ async function handleCall(service, params, res) {
     // page, and the buyer then never reads that they were not charged (seen on mainnet, 2026-12-25).
     res.status(500).json({ ok: false, error: "the Kaspa service did not return a result — you were not charged" });
   }
+}
+
+// The buyer's connection closed before the answer was ready (delivery.mjs). Nobody reads this answer; its status
+// is what matters: >=400, so the payment is not settled. `kasPaid`: the router had already paid the Kaspa service.
+class ClientGone extends Error {}
+function goneNotCharged(res, service, kasPaid) {
+  res.locals.undelivered = GONE_NOT_CHARGED;
+  console.error(`${service}: ${GONE_NOT_CHARGED}${kasPaid ? " (the Kaspa service had been paid)" : ""}`);
+  return res.status(CLIENT_GONE).json({ ok: false, error: "the connection closed before the answer was ready — you were not charged" });
 }
 
 app.get("/call/:service", (req, res) => handleCall(req.params.service, req.query, res));
