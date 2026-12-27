@@ -22,7 +22,9 @@ export const SERVICE_INFO = {
     title: "k402 Token risk",
     description: "Risk report for a KRC-20 token or KRC-721 collection on Kaspa: supply and mint state, holder concentration, deployer holdings, liquidity signs, risk flags and an overall risk level.",
     tags: ["kaspa", "krc20", "token-risk", "research"],
-    params: { asset: { description: "krc20:<TICKER> or krc721:<NAME>", example: "krc20:NACHO", required: true } },
+    // The example input is a token the operator of this service created (owner, 2026-12-27), so running the example
+    // is a report on our own asset. No output example is declared for it (output-examples.mjs has none).
+    params: { asset: { description: "krc20:<TICKER> or krc721:<NAME>", example: "krc20:LITRA", required: true } },
     result: "Token facts, a list of risk flags, a risk level and a short written summary",
     // the service's own result carries its own schemaVersion; when it is not "1", say what changed and when
     resultVersion: "2",

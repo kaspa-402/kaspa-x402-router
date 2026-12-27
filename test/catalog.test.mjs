@@ -214,3 +214,14 @@ test("only the token report's result is at version 2, and its schema description
   // the router's own answer stays at version 1
   assert.equal(RESPONSE_SCHEMA(SERVICE_INFO.research).properties.schemaVersion.type, "string");
 });
+
+test("the token report's example input is the operator's own token, and it declares no output example", () => {
+  assert.deepEqual(exampleInputFor(SERVICE_INFO.research), { asset: "krc20:LITRA" });
+  assert.equal(OUTPUT_EXAMPLES.research, undefined);
+  const body = unpaidBody("research", SERVICE_INFO.research, { baseUrl: "https://router.example", exampleOutput: OUTPUT_EXAMPLES.research });
+  assert.equal(body.input.exampleUrl, "https://router.example/call/research?asset=krc20%3ALITRA");
+  assert.ok(!("example" in body.output));
+  const ext = declareDiscoveryExtension({ method: "GET", input: exampleInputFor(SERVICE_INFO.research), inputSchema: inputSchemaFor(SERVICE_INFO.research) }).bazaar;
+  assert.deepEqual(validateDiscoveryExtension(ext), { valid: true });
+  assert.ok(!JSON.stringify(ext).includes("NACHO"));
+});
