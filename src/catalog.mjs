@@ -110,7 +110,11 @@ export const exampleInputFor = (info) => Object.fromEntries(Object.entries(info.
 // and changes nothing in it. `exampleOutput` is a real captured answer or absent; `typicalLatencyMs` is measured
 // from the operator's own paid calls or absent. Neither is ever invented.
 export const BODY_SCHEMA_VERSION = "1";
-export const CHARGE_RULE = "You are charged only when the service answers.";
+// When a buyer is charged. A payment is settled when the service has answered and the buyer's connection is still
+// open (delivery.mjs); the router cannot see whether the answer then arrives, so the sentence does not say "delivered".
+// The listing descriptions (server.mjs) still carry the shorter sentence: a change there changes what the catalogs
+// hold, so it goes out with the next listing refresh.
+export const CHARGE_RULE = "You are charged only when the service answers and your connection is still open to receive it.";
 export function unpaidBody(id, info, { baseUrl, exampleOutput, typicalLatencyMs } = {}) {
   const example = exampleInputFor(info);
   const url = `${baseUrl}/call/${id}`;

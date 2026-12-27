@@ -147,7 +147,7 @@ test("the unpaid 402 body: what the call returns, how to call it, a real example
     assert.equal(b.name, info.title);
     assert.equal(b.returns, info.result);
     assert.equal(b.charge, CHARGE_RULE);
-    assert.equal(b.charge, "You are charged only when the service answers.");
+    assert.equal(b.charge, "You are charged only when the service answers and your connection is still open to receive it.");
     assert.deepEqual(b.input.schema, inputSchemaFor(info), id);
     assert.equal(b.input.url, `${baseUrl}/call/${id}`);
     assert.deepEqual(b.output.schema, RESPONSE_SCHEMA(info), id);
