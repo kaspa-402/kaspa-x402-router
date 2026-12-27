@@ -192,3 +192,25 @@ test("the address examples can be checked: a version, where the chain stood, and
   // the declared answer schema names the version
   assert.equal(RESPONSE_SCHEMA(SERVICE_INFO.exposure).properties.schemaVersion.type, "string");
 });
+
+test("only the token report's result is at version 2, and its schema description says what changed", () => {
+  for (const [id, info] of Object.entries(SERVICE_INFO)) {
+    const d = RESPONSE_SCHEMA(info).properties.result.description;
+    if (id === "research") {
+      assert.equal(info.resultVersion, "2");
+      assert.match(d, /schemaVersion is "2" since 2026-12-27/);
+      assert.match(d, /top1Pct, top10Pct and top50Pct are shares of the supply that exists \(minted less burned\)/);
+      assert.match(d, /priceUsd is the price in USD \(in "1" it carried the index's price, which is in KAS\)/);
+      assert.match(d, /marketCapUsd is on the supply that exists/);
+      assert.match(d, /fullyDilutedUsd \(price times maximum supply\)/);
+      assert.match(d, /facts\.burned/);
+      assert.match(d, /"not assessed"/);
+      assert.match(unpaidBody(id, info, { baseUrl: "https://router.example" }).output.schema.properties.result.description, /schemaVersion is "2"/);
+    } else {
+      assert.equal(info.resultVersion, undefined, id);
+      assert.doesNotMatch(d, /schemaVersion is "2"/, id);
+    }
+  }
+  // the router's own answer stays at version 1
+  assert.equal(RESPONSE_SCHEMA(SERVICE_INFO.research).properties.schemaVersion.type, "string");
+});

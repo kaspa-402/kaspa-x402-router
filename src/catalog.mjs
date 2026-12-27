@@ -24,6 +24,9 @@ export const SERVICE_INFO = {
     tags: ["kaspa", "krc20", "token-risk", "research"],
     params: { asset: { description: "krc20:<TICKER> or krc721:<NAME>", example: "krc20:NACHO", required: true } },
     result: "Token facts, a list of risk flags, a risk level and a short written summary",
+    // the service's own result carries its own schemaVersion; when it is not "1", say what changed and when
+    resultVersion: "2",
+    resultChange: "Its schemaVersion is \"2\" since 2026-12-27. Changed meaning: facts.holders.top1Pct, top10Pct and top50Pct are shares of the supply that exists (minted less burned), over holders other than burn addresses (in \"1\" they were shares of the maximum supply, with burn addresses counted as holders); facts.market.priceUsd is the price in USD (in \"1\" it carried the index's price, which is in KAS); facts.market.marketCapUsd is on the supply that exists (in \"1\" the index's figure, which counts burned tokens), and volumeMcapPct is against it. New: facts.burned (the burned amount, with the burn address as evidence); the holder shares of maximum supply (top1PctOfMaxSupply, top10PctOfMaxSupply); priceKas, marketCapIndexedUsd, fullyDilutedUsd (price times maximum supply) and tradesBehindPrice; migration (when the project has announced a move to another standard, from its own published statement); and the risk level \"not assessed\" for such a token.",
   },
   exposure: {
     title: "k402 Exposure",
@@ -86,7 +89,7 @@ export const RESPONSE_SCHEMA = (info) => ({
     },
     result: {
       type: "object",
-      description: `${info.result}. It carries its own schemaVersion; where it reads the chain, readAt (DAA score, chain time, timestamp) says where the chain stood, and the transaction ids behind each claim are listed beside it.`,
+      description: `${info.result}. It carries its own schemaVersion; where it reads the chain, readAt (DAA score, chain time, timestamp) says where the chain stood, and the transaction ids behind each claim are listed beside it.${info.resultChange ? ` ${info.resultChange}` : ""}`,
     },
   },
   required: ["ok", "result"],
