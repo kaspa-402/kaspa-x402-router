@@ -1,5 +1,5 @@
 // Output examples for the catalogs: real answers, captured from real paid calls. Never invented.
-// The script review is from 2026-12-23; the three address reports are from 2026-12-25 and are about
+// The script review is from 2026-12-23; the three address reports are from 2026-12-27 and are about
 // a throwaway wallet made for these examples (four new addresses that paid each other a few KAS), so
 // no example is about, or names, anybody's working wallet. The only thing left out of an answer is
 // its written summary. A service without an entry here has no captured example and declares none.
@@ -55,34 +55,52 @@ export const OUTPUT_EXAMPLES = {
     }
   },
   "ghost": {
+    "schemaVersion": "1",
     "ok": true,
     "via": "kaspa-x402-router",
     "service": "ghost",
     "kaspaSettlement": {
       "network": "kaspa:mainnet",
-      "txid": "a015047c91917f39b196989b06056c3b60b1c4029d0ec4fff2f1cd6a5adad795",
-      "amountKas": 4.11445424,
+      "txid": "c14e582f130c3549033e8e5e38d6d5476edad5155eb56b0477304abb8876bd13",
+      "amountKas": 4.15405565,
       "finality": "accepted",
-      "explorer": "https://explorer.kaspa.org/txs/a015047c91917f39b196989b06056c3b60b1c4029d0ec4fff2f1cd6a5adad795"
+      "explorer": "https://explorer.kaspa.org/txs/c14e582f130c3549033e8e5e38d6d5476edad5155eb56b0477304abb8876bd13"
     },
     "result": {
       "kind": "address",
       "address": "kaspa:qrr43z2283zrrsy5tvfmjka2j6xzggvzn5nrvq89lys5mutpf0kuzf9zufv77",
       "windowTxs": 3,
+      "readAt": {
+        "daaScore": 629202825,
+        "blockTime": "2026-12-27T03:08:55.478000+00:00",
+        "timestamp": "2026-12-27T03:11:09.178213+00:00"
+      },
       "topSources": [
         {
           "address": "kaspa:qzwg2chk6d03plrh6dtn4l4tmelrjm3aah3f40vzaqzdsv7d3eu9zsynlhj7m",
-          "amountKas": 2.5
+          "amountKas": 2.5,
+          "txids": [
+            "9be92a8311e3dd7c2c8dfa737a9d82442500d33924d0ba0b87af266b0bd7489f"
+          ],
+          "txCount": 1
         },
         {
           "address": "kaspa:qq4dy8aj7m5ck0ll36lph9mlaseaw4vq5y0emgwsumhpk2vrtrhjg0tuxx3n2",
-          "amountKas": 0.4986
+          "amountKas": 0.4986,
+          "txids": [
+            "120c57e890a84bf3b61039cce1c149b17aaa0641843186b69dc4f5aa3662f957"
+          ],
+          "txCount": 1
         }
       ],
       "topDestinations": [
         {
           "address": "kaspa:qrdwc5vrqtmus732cl45u4d22wuvrdjswc938ltpmhc0l7sapgpqsfv96gh0a",
-          "amountKas": 0.5
+          "amountKas": 0.5,
+          "txids": [
+            "f7b802d15037c462782ac6246529e37b3ab297404deda166e0114ab2e00e5a87"
+          ],
+          "txCount": 1
         }
       ],
       "distinctCounterparties": 3,
@@ -92,25 +110,34 @@ export const OUTPUT_EXAMPLES = {
       "feesKas": 0.00378822,
       "netFlowKas": 2.4986,
       "method": "Per transaction, what the address ended up with (its outputs minus its inputs, fee aside): its own change is not a payment, and a source is credited with what it sent here, not the size of its coin. Where several addresses fund one transaction, amounts are split in proportion to what each put in.",
+      "schemaVersion": "1",
       "disclaimer": "On-chain fund-flow trace from public data — best-effort over recent activity, not a full audit.",
       "source": "api.kaspa.org",
-      "generatedAt": "2026-12-25T20:06:28.797295+00:00"
+      "generatedAt": "2026-12-27T03:11:09.526048+00:00"
     }
   },
   "cluster": {
+    "schemaVersion": "1",
     "ok": true,
     "via": "kaspa-x402-router",
     "service": "cluster",
     "kaspaSettlement": {
       "network": "kaspa:mainnet",
-      "txid": "6818407ad612100494559325902b0f8a41621c4dbfc5d8d6e7c0482c11c4c8b2",
-      "amountKas": 6.17168136,
+      "txid": "9a9d6bdcb2d0a3accd0e0a56671834e4d3a8dbbf496a97aafc8706699a71a331",
+      "amountKas": 6.23108347,
       "finality": "accepted",
-      "explorer": "https://explorer.kaspa.org/txs/6818407ad612100494559325902b0f8a41621c4dbfc5d8d6e7c0482c11c4c8b2"
+      "explorer": "https://explorer.kaspa.org/txs/9a9d6bdcb2d0a3accd0e0a56671834e4d3a8dbbf496a97aafc8706699a71a331"
     },
     "result": {
+      "schemaVersion": "1",
       "seed": "kaspa:qrr43z2283zrrsy5tvfmjka2j6xzggvzn5nrvq89lys5mutpf0kuzf9zufv77",
+      "readAt": {
+        "daaScore": 629202559,
+        "blockTime": "2026-12-27T03:08:24.477000+00:00",
+        "timestamp": "2026-12-27T03:10:43.402857+00:00"
+      },
       "entitySize": 2,
+      "entityBasis": "A grouping by evidence, not a statement of ownership and not proof. An address is listed because its coins were spent in one transaction together with a member already listed (linkedBy names that member and the transactions); 'entity' is the name of the group so formed. It can be wrong where several parties fund one transaction, as covenant and relayed transactions do.",
       "truncated": false,
       "totalHeldKas": 3.29,
       "members": [
@@ -122,7 +149,14 @@ export const OUTPUT_EXAMPLES = {
         {
           "address": "kaspa:qq4dy8aj7m5ck0ll36lph9mlaseaw4vq5y0emgwsumhpk2vrtrhjg0tuxx3n2",
           "balanceKas": 0.8,
-          "isSeed": false
+          "isSeed": false,
+          "linkedBy": {
+            "member": "kaspa:qrr43z2283zrrsy5tvfmjka2j6xzggvzn5nrvq89lys5mutpf0kuzf9zufv77",
+            "txids": [
+              "120c57e890a84bf3b61039cce1c149b17aaa0641843186b69dc4f5aa3662f957"
+            ],
+            "txCount": 1
+          }
         }
       ],
       "dataCoverage": {
@@ -132,28 +166,45 @@ export const OUTPUT_EXAMPLES = {
       },
       "disclaimer": "Clustering from public data: addresses whose coins were spent together in one transaction are likely controlled by the same owner. Spending together is evidence, not proof: it can be wrong where several parties fund one transaction, as covenant and relayed transactions do.",
       "source": "api.kaspa.org",
-      "generatedAt": "2026-12-25T20:06:40.319241+00:00"
+      "generatedAt": "2026-12-27T03:10:44.712752+00:00"
     }
   },
   "exposure": {
+    "schemaVersion": "1",
     "ok": true,
     "via": "kaspa-x402-router",
     "service": "exposure",
     "kaspaSettlement": {
       "network": "kaspa:mainnet",
-      "txid": "967536a6f909f17039467924ea82a672130192a58127425960541ceea9229658",
-      "amountKas": 4.11445424,
+      "txid": "58a61c78f1a49d8336df89a2b784a1ebdc69f268dcaff8d71df1d3d0ea4c79ee",
+      "amountKas": 4.15405565,
       "finality": "accepted",
-      "explorer": "https://explorer.kaspa.org/txs/967536a6f909f17039467924ea82a672130192a58127425960541ceea9229658"
+      "explorer": "https://explorer.kaspa.org/txs/58a61c78f1a49d8336df89a2b784a1ebdc69f268dcaff8d71df1d3d0ea4c79ee"
     },
     "result": {
+      "schemaVersion": "1",
       "address": "kaspa:qrr43z2283zrrsy5tvfmjka2j6xzggvzn5nrvq89lys5mutpf0kuzf9zufv77",
+      "readAt": {
+        "daaScore": 629202414,
+        "blockTime": "2026-12-27T03:08:14.286000+00:00",
+        "timestamp": "2026-12-27T03:10:29.261568+00:00"
+      },
       "exposure": "low",
       "exposureScore": 15,
+      "exposureBasis": "A judgement, not a measurement and not proof. The score adds 12 per address linked by coins spent together (evidence of one owner, not proof), 1 per counterparty up to 40, 8 or 20 for a lifetime of 50 or 500 transactions on the address, and 5 per consolidation, capped at 100; 25 and above reads moderate, 55 and above high. It is computed from the transactions cited in signals and findings, read at readAt.",
       "signals": {
         "linkedAddresses": 1,
         "linkedSample": [
           "kaspa:qq4dy8aj7m5ck0ll36lph9mlaseaw4vq5y0emgwsumhpk2vrtrhjg0tuxx3n2"
+        ],
+        "linkedEvidence": [
+          {
+            "address": "kaspa:qq4dy8aj7m5ck0ll36lph9mlaseaw4vq5y0emgwsumhpk2vrtrhjg0tuxx3n2",
+            "txids": [
+              "120c57e890a84bf3b61039cce1c149b17aaa0641843186b69dc4f5aa3662f957"
+            ],
+            "txCount": 1
+          }
         ],
         "counterparties": 3,
         "counterpartyDefinition": "A counterparty is another address that sent KAS to this address or received KAS from it in the scanned transactions, counted per transaction by what each address ended up with. An address that funded a transaction together with this one and so passed value to it is a counterparty too, as well as a linked address.",
@@ -165,7 +216,10 @@ export const OUTPUT_EXAMPLES = {
         {
           "level": "amber",
           "label": "1 address(es) linked via co-spending",
-          "detail": "likely controlled by the same owner: their coins were spent together in one transaction, so an observer can tie them together. Spending together is evidence, not proof: it can be wrong where several parties fund one transaction, as covenant and relayed transactions do."
+          "detail": "likely controlled by the same owner: their coins were spent together in one transaction, so an observer can tie them together. Spending together is evidence, not proof: it can be wrong where several parties fund one transaction, as covenant and relayed transactions do.",
+          "evidence": [
+            "120c57e890a84bf3b61039cce1c149b17aaa0641843186b69dc4f5aa3662f957"
+          ]
         }
       ],
       "dataCoverage": {
@@ -173,7 +227,7 @@ export const OUTPUT_EXAMPLES = {
       },
       "disclaimer": "OPSEC/traceability read from public on-chain data. Kaspa is a transparent ledger — all balances and flows are public.",
       "source": "api.kaspa.org",
-      "generatedAt": "2026-12-25T20:06:10.278688+00:00"
+      "generatedAt": "2026-12-27T03:10:29.857459+00:00"
     }
   }
 };

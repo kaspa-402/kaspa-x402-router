@@ -15,7 +15,7 @@ import { refreshRate, rateInfo, rateState, costUsd, priceUsd, maxSompi } from ".
 import { payBaseService } from "./outbound.mjs";
 import { createLimiter, limitsFromEnv, ledgerPath, LimitExceeded } from "./limits.mjs";
 import { acceptsFromEnv, networkName } from "./accepts.mjs";
-import { SERVICE_INFO, inputSchemaFor, exampleInputFor, hasExampleInput, missingParams, openapiDocument, llmsTxt, goneAnswer, unpaidBody } from "./catalog.mjs";
+import { SERVICE_INFO, inputSchemaFor, exampleInputFor, hasExampleInput, missingParams, openapiDocument, llmsTxt, goneAnswer, unpaidBody, ANSWER_SCHEMA_VERSION } from "./catalog.mjs";
 import { requestLogger, typicalLatencyFromFile } from "./request-log.mjs";
 import { explainRefusedPayments } from "./refused-payment.mjs";
 import { OUTPUT_EXAMPLES } from "./output-examples.mjs";
@@ -236,7 +236,7 @@ async function handleCall(service, params, res) {
     const cost = costUsd(svc.usd);
     const cap = maxSompi(svc.usd);
     const { result, settlement } = await payKaspaSerial(targetUrl, cap, () => limiter.reserve("inbound", cost, { service, maxSompi: String(cap) }));
-    res.json({ ok: true, via: "kaspa-x402-router", service, kaspaSettlement: settlement, result });
+    res.json({ schemaVersion: ANSWER_SCHEMA_VERSION, ok: true, via: "kaspa-x402-router", service, kaspaSettlement: settlement, result });
   } catch (e) {
     if (e instanceof LimitExceeded || e.name === "RateUnavailable") {
       // Nothing was paid. A >=400 answer cancels the USDC settlement, so the buyer is not charged.
