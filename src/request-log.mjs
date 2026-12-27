@@ -81,19 +81,20 @@ export function requestLogger({ file = requestLogPath(), services, own = ownPaye
   };
 }
 
-// Typical time to answer a paid call, per service: the median `ms` of the operator's own served paid calls
-// (`own: true`, status 200) in the log, over the last `days`. A service with fewer than `min` such calls has no
-// figure. → { ask: 4200, ... }
-export function typicalLatency(lines, { now = Date.now(), days = 30, min = 5 } = {}) {
+// Typical time to answer a paid call, per service: the median `ms` of the operator's most recent `last` served
+// paid calls (`own: true`, status 200) in the log, none older than `days`. Recent calls only, so the figure follows
+// a change in speed instead of averaging it away. A service with fewer than `min` such calls has no figure.
+// → { ask: 4200, ... }
+export function typicalLatency(lines, { now = Date.now(), days = 30, min = 5, last = 20 } = {}) {
   const since = Math.floor(now / 1000) - days * 86400, by = {};
   for (const r of lines) {
     if (!r || r.own !== true || r.status !== 200 || !Number.isFinite(r.ms) || !(r.ts >= since) || !String(r.route).startsWith("call:")) continue;
-    (by[r.route.slice(5)] ??= []).push(r.ms);
+    (by[r.route.slice(5)] ??= []).push(r);
   }
   const out = {};
-  for (const [svc, v] of Object.entries(by)) {
-    if (v.length < min) continue;
-    v.sort((a, b) => a - b);
+  for (const [svc, calls] of Object.entries(by)) {
+    if (calls.length < min) continue;
+    const v = calls.sort((a, b) => a.ts - b.ts).slice(-last).map((r) => r.ms).sort((a, b) => a - b); // the sort is stable: equal times keep log order
     out[svc] = Math.round(v.length % 2 ? v[(v.length - 1) / 2] : (v[v.length / 2 - 1] + v[v.length / 2]) / 2);
   }
   return out;
