@@ -18,6 +18,7 @@ const ROUTER_HEALTH = process.env.ROUTER_HEALTH || "http://localhost:8527/health
 const STATUS = `${HOME}/.k402/rebalance-status.json`;
 const FAILED = `${HOME}/.k402/router-failed-settlements.jsonl`;
 const FAILED_OUTBOUND = `${HOME}/.k402/router-failed-outbound.jsonl`;
+const UNDELIVERED = process.env.UNDELIVERED_LOG || `${HOME}/.k402/router-undelivered.jsonl`;
 const STATE = `${HOME}/.k402/router-alert-state.json`;
 const REPEAT_MS = Number(process.env.ALERT_REPEAT_HOURS || "6") * 3600_000; // an alert that lasts is posted again this often
 const now = Math.floor(Date.now() / 1000);
@@ -72,11 +73,16 @@ try { failedCount = fs.readFileSync(FAILED, "utf8").trim().split("\n").filter(Bo
 let failedOutboundCount = 0;
 try { failedOutboundCount = fs.readFileSync(FAILED_OUTBOUND, "utf8").trim().split("\n").filter(Boolean).length; } catch {}
 
+// answers not sent after the buyer's payment settled (delivery.mjs)
+let undeliveredCount = 0;
+try { undeliveredCount = fs.readFileSync(UNDELIVERED, "utf8").trim().split("\n").filter(Boolean).length; } catch {}
+
 // previous state
 let last = { keys: [], failedCount: 0 };
 try { last = JSON.parse(fs.readFileSync(STATE, "utf8")); } catch {}
 const newFails = failedCount - (last.failedCount || 0);
 const newOutboundFails = failedOutboundCount - (last.failedOutboundCount ?? failedOutboundCount);
+const newUndelivered = undeliveredCount - (last.undeliveredCount ?? undeliveredCount);
 
 // services that have been not ready for too long (READY_BASE_URL / READY_CHECKS; none set = not watched)
 let readySince = {};
@@ -93,6 +99,8 @@ if (newFails > 0) alert(`kas-leg-failures-${failedCount}`, `🟠 ${newFails} new
 
 if (newOutboundFails > 0) alert(`base-call-failures-${failedOutboundCount}`, `🔴 ${newOutboundFails} Base call(s) failed AFTER the customer's KAS was collected — the gateway's failure list has the payment(s); a refund may be owed (router-failed-outbound.jsonl)`);
 
+if (newUndelivered > 0) alert(`undelivered-${undeliveredCount}`, `🔴 ${newUndelivered} paid answer(s) were NOT sent after the buyer's payment settled — a refund may be owed (router-undelivered.jsonl)`);
+
 const { post, state } = decide(last, alerts, Date.now(), REPEAT_MS);
 if (post) {
   const head = post === "reminder" ? "⚠️ **kaspa-x402-router** (still)" : "⚠️ **kaspa-x402-router**";
@@ -107,7 +115,7 @@ if (post) {
   console.log(alerts.length ? `(unchanged) ${alerts.length} active alert(s)` : "all healthy");
 }
 // the failure keys are one-off events, not lasting conditions: do not carry them into the next run
-fs.writeFileSync(STATE, JSON.stringify({ keys: state.keys.filter((k) => !k.startsWith("kas-leg-failures-") && !k.startsWith("base-call-failures-")), lastPost: state.lastPost, failedCount, failedOutboundCount, readySince, ts: now }));
+fs.writeFileSync(STATE, JSON.stringify({ keys: state.keys.filter((k) => !k.startsWith("kas-leg-failures-") && !k.startsWith("base-call-failures-") && !k.startsWith("undelivered-")), lastPost: state.lastPost, failedCount, failedOutboundCount, undeliveredCount, readySince, ts: now }));
 
 // --- Bazaar listing watch: check the CDP catalog until we're indexed, then alert once. ---
 const BAZAAR_STATUS = `${HOME}/.k402/bazaar-status.json`;
