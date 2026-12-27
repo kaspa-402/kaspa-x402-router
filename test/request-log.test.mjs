@@ -73,3 +73,14 @@ test("typical latency: the median of the operator's own served paid calls, and n
   assert.deepEqual(typicalLatency(lines, { now }), { ask: 1100, cluster: 4 });
   assert.deepEqual(typicalLatency([], { now }), {});
 });
+
+test("typical latency counts only the most recent twenty of the operator's calls", () => {
+  const now = 1_800_000_000_000, t0 = 1_800_000_000 - 86400;
+  const own = (ms, i) => ({ ts: t0 + i, route: "call:ask", status: 200, paid: true, own: true, ms });
+  const slow = Array.from({ length: 30 }, (_, i) => own(50_000, i));
+  const fast = Array.from({ length: 11 }, (_, i) => own(13_000 + i, 100 + i));
+  assert.deepEqual(typicalLatency([...slow, ...fast], { now }), { ask: 13_010 });          // 9 slow + 11 fast: the middle is fast
+  assert.deepEqual(typicalLatency([...fast, ...slow], { now }), { ask: 13_010 });          // by time, not by place in the log
+  assert.deepEqual(typicalLatency([...slow, ...fast.slice(0, 10)], { now }), { ask: 31_505 }); // 10 and 10
+  assert.deepEqual(typicalLatency([...slow, ...fast], { now, last: 100 }), { ask: 50_000 });
+});
