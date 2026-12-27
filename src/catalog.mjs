@@ -24,6 +24,9 @@ export const SERVICE_INFO = {
     tags: ["kaspa", "krc20", "token-risk", "research"],
     params: { asset: { description: "krc20:<TICKER> or krc721:<NAME>", example: "krc20:NACHO", required: true } },
     result: "Token facts, a list of risk flags, a risk level and a short written summary",
+    // the service's own result carries its own schemaVersion; when it is not "1", say what changed and when
+    resultVersion: "2",
+    resultChange: "Its schemaVersion is \"2\" since 2026-12-27. Changed meaning: facts.holders.top1Pct, top10Pct and top50Pct are shares of the supply that is not burned, over holders other than burn addresses (in \"1\" they were shares of total supply, with burn addresses counted as holders). New: facts.burned (the burned amount, with the burn address as evidence), migration (when the project has announced a move to another standard, from its own published statement) and the risk level \"not assessed\" for such a token.",
   },
   exposure: {
     title: "k402 Exposure",
@@ -86,7 +89,7 @@ export const RESPONSE_SCHEMA = (info) => ({
     },
     result: {
       type: "object",
-      description: `${info.result}. It carries its own schemaVersion; where it reads the chain, readAt (DAA score, chain time, timestamp) says where the chain stood, and the transaction ids behind each claim are listed beside it.`,
+      description: `${info.result}. It carries its own schemaVersion; where it reads the chain, readAt (DAA score, chain time, timestamp) says where the chain stood, and the transaction ids behind each claim are listed beside it.${info.resultChange ? ` ${info.resultChange}` : ""}`,
     },
   },
   required: ["ok", "result"],
