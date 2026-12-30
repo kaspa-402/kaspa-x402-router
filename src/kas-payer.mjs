@@ -27,6 +27,13 @@ export function readPayment(r, log) {
   return { result: r.body?.result ?? r.body, settlement };
 }
 
+// Whether kx402 refused the payment for the operator's spending limits (KASPA_X402_MAX_PER_PAYMENT_SOMPI,
+// KASPA_X402_BUDGET_SOMPI, or a spend log it cannot use). kx402 decides this before it signs, so nothing was paid.
+export function refusedByPayerLimits(e) {
+  const m = String(e?.message ?? e);
+  return /\bover budget: /.test(m) || /\bbut KASPA_X402_MAX_PER_PAYMENT_SOMPI is \d+/.test(m) || /\brefusing to pay: /.test(m);
+}
+
 // One payment by a kx402 started for it (`kx402 pay --json`). kx402 refuses an offer above `maxSompi` before it
 // builds a transaction.
 export function payOnce({ node = process.execPath, kx402, configFile, spawnImpl = spawn, timeoutMs = 180_000 }, url, maxSompi) {
