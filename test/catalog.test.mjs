@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { SERVICE_INFO, openapiDocument, llmsTxt, inputSchemaFor, exampleInputFor, hasExampleInput, missingParams, RESPONSE_SCHEMA, goneAnswer, unpaidBody, CHARGE_RULE, listingDescription } from "../src/catalog.mjs";
+import { SERVICE_INFO, openapiDocument, llmsTxt, inputSchemaFor, exampleInputFor, hasExampleInput, missingParams, RESPONSE_SCHEMA, goneAnswer, unpaidBody, CHARGE_RULE, listingDescription, LISTING_DESCRIPTION_MAX } from "../src/catalog.mjs";
 import { OUTPUT_EXAMPLES } from "../src/output-examples.mjs";
 import { declareDiscoveryExtension, validateDiscoveryExtension } from "@x402/extensions/bazaar";
 import { SERVICES } from "../src/services.mjs";
@@ -232,5 +232,15 @@ test("a listing description ends with the networks and the charge rule, the same
     assert.ok(d.startsWith(info.description), id);
     assert.ok(d.endsWith(`Paid per call in USDC on Base, Polygon or Arbitrum. ${CHARGE_RULE}`), id);
     assert.doesNotMatch(d, /charged only when the service answers\./, id);
+  }
+});
+
+test("every listing description fits the facilitator's limit with every network switched on", async () => {
+  const { EXTRA_NETWORKS, payOnText } = await import("../src/accepts.mjs");
+  const all = payOnText([{ network: "eip155:8453" }, ...Object.keys(EXTRA_NETWORKS).map((network) => ({ network }))]);
+  assert.equal(all, "Base, Polygon or Arbitrum");
+  for (const [id, info] of Object.entries(SERVICE_INFO)) {
+    const n = listingDescription(info, all).length;
+    assert.ok(n <= LISTING_DESCRIPTION_MAX, `${id}: its listing description is ${n} characters; the facilitator refuses a payment over ${LISTING_DESCRIPTION_MAX}, so the service could not be sold`);
   }
 });

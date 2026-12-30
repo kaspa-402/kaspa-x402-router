@@ -32,14 +32,14 @@ export const SERVICE_INFO = {
   },
   exposure: {
     title: "k402 Exposure",
-    description: "How traceable a Kaspa address is: other addresses likely controlled by the same owner, judged from coins spent together in one transaction, its counterparties, its on-chain footprint, and a low / moderate / high exposure score with a written reading. Spending together is evidence, not proof: it can be wrong where several parties fund one transaction, as covenant and relayed transactions do.",
+    description: "How traceable a Kaspa address is: other addresses likely controlled by the same owner, its counterparties, its on-chain footprint, and a low / moderate / high exposure score with a written reading. Links rest on coins spent together: evidence, not proof, and it can be wrong where several parties fund one transaction.",
     tags: ["kaspa", "forensics", "privacy", "address-analysis"],
     params: { address: { description: "A kaspa: address", example: KASPA_ADDRESS, required: true } },
     result: "Linked addresses, counterparty and footprint figures, an exposure level and a written reading",
   },
   cluster: {
     title: "k402 Cluster",
-    description: "Starting from one Kaspa address, the set of addresses likely controlled by the same owner: addresses whose coins were spent together in one transaction, followed transitively, up to 12 members, with each balance and the total KAS they hold. Spending together is evidence, not proof: it can be wrong where several parties fund one transaction, as covenant and relayed transactions do.",
+    description: "From one Kaspa address, the set of addresses likely controlled by the same owner, up to 12, with each balance and the total KAS they hold. Links rest on coins spent together, followed from address to address: evidence, not proof, and it can be wrong where several parties fund one transaction.",
     tags: ["kaspa", "forensics", "clustering", "address-analysis"],
     params: { address: { description: "The kaspa: address to start from", example: KASPA_ADDRESS, required: true } },
     result: "Member addresses with balances, the total held, and a written reading",
@@ -114,7 +114,9 @@ export const BODY_SCHEMA_VERSION = "1";
 // open (delivery.mjs); the router cannot see whether the answer then arrives, so the sentence does not say "delivered".
 export const CHARGE_RULE = "You are charged only when the service answers and your connection is still open to receive it.";
 // A service's description as the catalogs hold it (the offer's `description`). A change here changes what the catalogs
-// show only after a listing refresh, which is one paid call per service.
+// show only after a listing refresh, which is one paid call per service. The CDP facilitator refuses a payment whose
+// description is over LISTING_DESCRIPTION_MAX characters (its API schema's maxLength), so the service becomes unsellable.
+export const LISTING_DESCRIPTION_MAX = 500;
 export const listingDescription = (info, payOn) => `${info.description} Paid per call in USDC on ${payOn}. ${CHARGE_RULE}`;
 export function unpaidBody(id, info, { baseUrl, exampleOutput, typicalLatencyMs } = {}) {
   const example = exampleInputFor(info);
