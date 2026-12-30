@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { createKasPayer, readPayment } from "../src/kas-payer.mjs";
+import { createKasPayer, readPayment, refusedByPayerLimits } from "../src/kas-payer.mjs";
 
 // A stand-in for kx402, written to a file and run as the real one is. `serveBody` is what `serve` does;
 // `pay` always answers one JSON document. It appends what it was asked to `log`.
@@ -91,4 +91,19 @@ test("a payment that never answers ends with an error, and that kx402 is not use
   await assert.rejects(payer.pay("https://gw.example/b", 1n), /no answer/);
   payer.stop();
   assert.equal(k.read().filter((l) => l.startsWith("serve ")).length, 2);
+});
+
+test("kx402's refusals for the operator's spending limits are told from other failures", () => {
+  // as kx402 words them (src/limits.mjs), passed on by `serve` as the error's message
+  for (const m of [
+    "over budget: this payment costs 135068734 sompi with its fee, and 135068734 of 200000000 sompi are already spent in the last 1h",
+    "offer wants 141633296 sompi but KASPA_X402_MAX_PER_PAYMENT_SOMPI is 100000000",
+    "refusing to pay: cannot use the spend log /x/spend-kaspa-q.jsonl (the last line is incomplete)",
+  ]) assert.equal(refusedByPayerLimits(new Error(m)), true, m);
+  assert.equal(refusedByPayerLimits("Error: over budget: x"), true);
+  for (const m of [
+    "offer wants 141633296 sompi but --max is 100000000", // the router's own maximum: the price moved, not a limit
+    "kaspa gateway 500: {}", "kx402 serve: no answer in 180 s", "kx402 serve ended (exit 1)",
+  ]) assert.equal(refusedByPayerLimits(new Error(m)), false, m);
+  assert.equal(refusedByPayerLimits(undefined), false);
 });

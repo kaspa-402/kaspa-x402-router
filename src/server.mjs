@@ -18,7 +18,7 @@ import { SERVICE_INFO, inputSchemaFor, exampleInputFor, hasExampleInput, missing
 import { requestLogger, typicalLatencyFromFile } from "./request-log.mjs";
 import { explainRefusedPayments } from "./refused-payment.mjs";
 import { CLIENT_GONE, GONE_NOT_CHARGED } from "./delivery.mjs";
-import { createKasPayer } from "./kas-payer.mjs";
+import { createKasPayer, refusedByPayerLimits } from "./kas-payer.mjs";
 import { OUTPUT_EXAMPLES } from "./output-examples.mjs";
 import { createUpstreamCheck, servicesOff, createInputCheck, gatewayRequestUrl, badInputAnswer } from "./upstream.mjs";
 import { createTargetHealth, served, FAILED_BASE_CALL } from "./target-health.mjs";
@@ -269,6 +269,12 @@ async function handleCall(service, params, res) {
       // Nothing was paid. A >=400 answer cancels the USDC settlement, so the buyer is not charged.
       console.error("call refused before the KAS leg:", e.message);
       return res.status(503).json({ ok: false, error: "not available right now — you were not charged", detail: e.name === "LimitExceeded" ? `payout limit (per ${e.kind})` : "KAS-USD rate unavailable" });
+    }
+    if (refusedByPayerLimits(e)) {
+      // kx402 refused before signing, for the operator's spending limits: no KAS was paid, and the >=400 answer
+      // cancels the USDC settlement. 503 like the router's own payout limits: the service is there, but not now.
+      console.error("call refused by the payer's spending limits:", String(e.message ?? e).slice(0, 300));
+      return res.status(503).json({ ok: false, error: "not available right now — you were not charged", detail: "payer spending limit" });
     }
     // The x402 middleware settles the USDC AFTER the handler and CANCELS on a >=400 response (see
     // @x402/express: `if (res.statusCode >= 400) cancellationDispatcher.cancel()`), so an error status
