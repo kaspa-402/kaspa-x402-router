@@ -112,9 +112,10 @@ export const exampleInputFor = (info) => Object.fromEntries(Object.entries(info.
 export const BODY_SCHEMA_VERSION = "1";
 // When a buyer is charged. A payment is settled when the service has answered and the buyer's connection is still
 // open (delivery.mjs); the router cannot see whether the answer then arrives, so the sentence does not say "delivered".
-// The listing descriptions (server.mjs) still carry the shorter sentence: a change there changes what the catalogs
-// hold, so it goes out with the next listing refresh.
 export const CHARGE_RULE = "You are charged only when the service answers and your connection is still open to receive it.";
+// A service's description as the catalogs hold it (the offer's `description`). A change here changes what the catalogs
+// show only after a listing refresh, which is one paid call per service.
+export const listingDescription = (info, payOn) => `${info.description} Paid per call in USDC on ${payOn}. ${CHARGE_RULE}`;
 export function unpaidBody(id, info, { baseUrl, exampleOutput, typicalLatencyMs } = {}) {
   const example = exampleInputFor(info);
   const url = `${baseUrl}/call/${id}`;
