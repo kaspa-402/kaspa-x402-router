@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { SERVICE_INFO, openapiDocument, llmsTxt, inputSchemaFor, exampleInputFor, hasExampleInput, missingParams, RESPONSE_SCHEMA, goneAnswer, unpaidBody, CHARGE_RULE } from "../src/catalog.mjs";
+import { SERVICE_INFO, openapiDocument, llmsTxt, inputSchemaFor, exampleInputFor, hasExampleInput, missingParams, RESPONSE_SCHEMA, goneAnswer, unpaidBody, CHARGE_RULE, listingDescription } from "../src/catalog.mjs";
 import { OUTPUT_EXAMPLES } from "../src/output-examples.mjs";
 import { declareDiscoveryExtension, validateDiscoveryExtension } from "@x402/extensions/bazaar";
 import { SERVICES } from "../src/services.mjs";
@@ -224,4 +224,13 @@ test("the token report's example input is the operator's own token, and it decla
   const ext = declareDiscoveryExtension({ method: "GET", input: exampleInputFor(SERVICE_INFO.research), inputSchema: inputSchemaFor(SERVICE_INFO.research) }).bazaar;
   assert.deepEqual(validateDiscoveryExtension(ext), { valid: true });
   assert.ok(!JSON.stringify(ext).includes("NACHO"));
+});
+
+test("a listing description ends with the networks and the charge rule, the same sentence as the unpaid body", () => {
+  for (const [id, info] of Object.entries(SERVICE_INFO)) {
+    const d = listingDescription(info, "Base, Polygon or Arbitrum");
+    assert.ok(d.startsWith(info.description), id);
+    assert.ok(d.endsWith(`Paid per call in USDC on Base, Polygon or Arbitrum. ${CHARGE_RULE}`), id);
+    assert.doesNotMatch(d, /charged only when the service answers\./, id);
+  }
 });

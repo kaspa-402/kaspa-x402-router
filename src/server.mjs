@@ -14,7 +14,7 @@ import { refreshRate, rateInfo, rateState, costUsd, priceUsd, maxSompi } from ".
 import { payBaseService } from "./outbound.mjs";
 import { createLimiter, limitsFromEnv, ledgerPath, LimitExceeded } from "./limits.mjs";
 import { acceptsFromEnv, networkName, payOnText } from "./accepts.mjs";
-import { SERVICE_INFO, inputSchemaFor, exampleInputFor, hasExampleInput, missingParams, openapiDocument, llmsTxt, goneAnswer, unpaidBody, ANSWER_SCHEMA_VERSION } from "./catalog.mjs";
+import { SERVICE_INFO, inputSchemaFor, exampleInputFor, hasExampleInput, missingParams, openapiDocument, llmsTxt, goneAnswer, unpaidBody, listingDescription, ANSWER_SCHEMA_VERSION } from "./catalog.mjs";
 import { requestLogger, typicalLatencyFromFile } from "./request-log.mjs";
 import { explainRefusedPayments } from "./refused-payment.mjs";
 import { CLIENT_GONE, GONE_NOT_CHARGED } from "./delivery.mjs";
@@ -219,7 +219,7 @@ for (const [id, info] of Object.entries(SERVICE_INFO)) {
     resource: `${BASE_URL}/call/${id}`,
     serviceName: info.title,
     tags: info.tags,
-    description: `${info.description} Paid per call in USDC on ${PAY_ON}; you are charged only when the service answers.`,
+    description: listingDescription(info, PAY_ON),
     mimeType: "application/json",
     // Bazaar discovery: how to call it and what comes back, so facilitators and agents can catalog it.
     // A service without an example input is not declared: the catalogs reject such a declaration.
