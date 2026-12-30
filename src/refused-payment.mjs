@@ -9,10 +9,23 @@ import { paymentOf } from "./request-log.mjs";
 
 const decode = (v) => { try { return JSON.parse(Buffer.from(String(v), "base64").toString("utf8")); } catch { return null; } };
 
+// A facilitator's error often arrives as "Facilitator verify failed (400): {json}", where the JSON starts with a
+// correlation id and a link and the actual message comes last. Keep the prefix and the JSON's own words
+// (errorType, errorMessage) instead, so a cut does not lose them.
+function facilitatorWords(s) {
+  const at = s.indexOf("{");
+  if (at < 0) return s;
+  let j;
+  try { j = JSON.parse(s.slice(at)); } catch { return s; }
+  const words = [j.errorType, j.errorMessage ?? j.message ?? j.error].filter((w) => typeof w === "string" && w);
+  return words.length ? `${s.slice(0, at).trim()} ${words.join(": ")}` : s;
+}
+
 // A reason fit to log and to show: one line, and no address or other long hex string (the log keeps
 // nothing about the caller).
 export function tidyReason(text) {
-  const s = String(text ?? "").replace(/[^\x20-\x7e]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 160).replace(/0x[0-9a-fA-F]{8,}/g, "0x…");
+  const s = facilitatorWords(String(text ?? "").replace(/[^\x20-\x7e]+/g, " ").replace(/\s+/g, " ").trim())
+    .replace(/0x[0-9a-fA-F]{8,}/g, "0x…").replace(/\b(kaspa(?:test)?):[a-z0-9]{20,}/g, "$1:…").slice(0, 300);
   return s || null;
 }
 

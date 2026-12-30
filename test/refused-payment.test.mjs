@@ -24,7 +24,7 @@ test("the reason is read from the header the refusal came with", () => {
 test("a reason is one line and names no address", () => {
   assert.equal(tidyReason("payer 0xCB3f38582762CF22814968a789642c8717619dd9 has\n too little"), "payer 0x… has too little");
   assert.equal(tidyReason(""), null);
-  assert.equal(tidyReason("x".repeat(500)).length, 160);
+  assert.equal(tidyReason("x".repeat(500)).length, 300);
 });
 
 test("the buyer reads the reason in the body, in plain words", () => {
@@ -62,4 +62,10 @@ test("everything else is left alone: an unpaid offer, and a paid call that was s
   }
   // an ordinary record has no `refused` field
   assert.ok(!("refused" in requestRecord({ path: "/call/ask", query: {}, headers: {}, status: 402, services: { ask: {} } })));
+});
+
+test("a facilitator's JSON error keeps its own words, not the correlation id, and still no address", () => {
+  const raw = 'Facilitator verify failed (400): {"correlationId":"a71ecea29b113aaa-IAD","errorLink":"https://docs.cdp.coinbase.com/api-reference/v2/errors#invalid-request","errorType":"invalid_request","errorMessage":"resource.description: must be at most 500 characters; payer 0xCB3f38582762CF22814968a789642c8717619dd9 to kaspa:qrr43z2283zrrsy5tvfmjka2j6xzggvzn5nrvq89lys5mutpf0kuzf9zufv77"}';
+  assert.equal(tidyReason(raw), "Facilitator verify failed (400): invalid_request: resource.description: must be at most 500 characters; payer 0x… to kaspa:…");
+  assert.equal(tidyReason("Facilitator verify failed (400): {not json"), "Facilitator verify failed (400): {not json");
 });
