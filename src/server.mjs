@@ -13,7 +13,7 @@ import { SERVICES, DEFAULT_USD, outboundTargets, buildTargetUrl } from "./servic
 import { refreshRate, rateInfo, rateState, costUsd, priceUsd, maxSompi } from "./pricing.mjs";
 import { payBaseService } from "./outbound.mjs";
 import { createLimiter, limitsFromEnv, ledgerPath, LimitExceeded } from "./limits.mjs";
-import { acceptsFromEnv, networkName } from "./accepts.mjs";
+import { acceptsFromEnv, networkName, payOnText } from "./accepts.mjs";
 import { SERVICE_INFO, inputSchemaFor, exampleInputFor, hasExampleInput, missingParams, openapiDocument, llmsTxt, goneAnswer, unpaidBody, ANSWER_SCHEMA_VERSION } from "./catalog.mjs";
 import { requestLogger, typicalLatencyFromFile } from "./request-log.mjs";
 import { explainRefusedPayments } from "./refused-payment.mjs";
@@ -40,7 +40,7 @@ const useCdp = !!(process.env.CDP_API_KEY_ID && process.env.CDP_API_KEY_SECRET);
 const facilitatorClient = new HTTPFacilitatorClient(useCdp ? createFacilitatorConfig() : { url: FACILITATOR_URL });
 // Networks the router takes payment on: EVM_NETWORK, plus any in EXTRA_ACCEPTS (accepts.mjs).
 const ACCEPTS = acceptsFromEnv();
-const PAY_ON = ACCEPTS.map((a) => networkName(a.network)).join(", ").replace(/, ([^,]*)$/, " or $1");
+const PAY_ON = payOnText(ACCEPTS);
 const resourceServer = new x402ResourceServer(facilitatorClient);
 for (const a of ACCEPTS) resourceServer.register(a.network, new ExactEvmScheme());
 
@@ -63,7 +63,7 @@ app.use(requestLogger({ services: SERVICES }));
 app.get("/", (_req, res) =>
   res.json({
     service: "kaspa-x402-router",
-    corridor: "Base (USDC) → Kaspa (KAS)",
+    corridor: `${PAY_ON} (USDC) → Kaspa (KAS)`,
     pricing: { model: "max(serviceUSD, 0.5 KAS × rate) × (1 + margin)", ...rateInfo() },
     // no prices while the rate is stale or its sources disagree: the router is not quoting then
     prices: rateState().ok ? Object.fromEntries(Object.entries(SERVICES).map(([k, v]) => [k, priceUsd(v.usd)])) : null,
