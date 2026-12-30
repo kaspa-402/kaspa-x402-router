@@ -24,3 +24,6 @@ export function acceptsFromEnv(env = process.env) {
 }
 
 export const networkName = (network) => NETWORK_NAMES[network] || network;
+
+// The networks a buyer can pay on, in words: "Base", "Base or Polygon", "Base, Polygon or Arbitrum".
+export const payOnText = (accepts) => accepts.map((a) => networkName(a.network)).join(", ").replace(/, ([^,]*)$/, " or $1");

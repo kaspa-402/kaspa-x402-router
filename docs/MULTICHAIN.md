@@ -837,3 +837,27 @@ its name altogether: at 33 characters it was one over the catalog's limit of 32.
 `k402 Ask`, `k402 Token risk`, `k402 Exposure`, `k402 Fund trace`, `k402 Cluster` and
 `k402 Script review`: the operator's brand first, so nothing can be read as the Kaspa project itself.
 A test holds every name to the catalog's own check. A catalog entry is refreshed only by a payment.
+
+## 16. Before Polygon and Arbitrum are switched on (2026-12-30)
+
+Both were certified on 2026-12-23 (§12) and stay **off** until the owner's go. Checked against each part
+that has to handle a payment on `eip155:137` or `eip155:42161`:
+
+| Part | Polygon, Arbitrum |
+|---|---|
+| The 402 (`src/accepts.mjs`) | ready: three `accepts` when `EXTRA_ACCEPTS` is set; Circle's native USDC (`USD Coin`, version 2, 6 decimals) from the installed x402 package, now held to those values by a test |
+| Facilitator | ready: the CDP facilitator settles both (§3); it has no testnet for either, so a check is a cent-sized mainnet payment, as on 12-23 |
+| Request log, own payers, latency | ready: the network is recorded per paid call; `own` compares the payer with `OWN_PAYERS`, which holds for every EVM chain; the published latency is per service, whatever the network |
+| Delivery and the undelivered list | ready: the settlement's network comes from the facilitator's answer and is written with the transaction |
+| The router's alerts | ready: they count failures and undelivered answers, whatever the network |
+| Payout limits | unchanged: they cap what the router pays out (KAS, and USDC on Base), not what it receives |
+| `/` | fixed here: the `corridor` line named Base alone; it now follows the networks offered |
+| The operator's watches (refund, outside payers, conversion report) | made to follow the networks the router's settings offer, so they start watching a chain when it is switched on and not before. They also say when a new chain's receiver holds more than the $20 sweep threshold (§9, decision 10) |
+
+**What changes for buyers and listings.** The 402 lists three entries, same price; `/`, `/llms.txt`,
+`/openapi.json` and the per-service descriptions say "USDC on Base, Polygon or Arbitrum". A catalog entry
+is refreshed only by a payment (§15): one paid call per listed service, the same six as on 12-25, about
+$0.82 at today's prices, paid on Base by the operator's buyer to the operator's receiver.
+
+**The switch.** `EXTRA_ACCEPTS=eip155:137=0x338b4862E4A084423e5Ab8BF3D3a1C817092eF43,eip155:42161=0x338b4862E4A084423e5Ab8BF3D3a1C817092eF43`
+in the router's settings, and a restart of the router; the watches pick it up on their next run.
