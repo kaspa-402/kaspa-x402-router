@@ -6,6 +6,7 @@
 // requests, and the gateways share a fixed number of those a day.
 //
 // SERVICES_OFF (comma-separated ids) switches services off by hand, whatever the gateway says.
+import { outcome } from "./outcomes.mjs";
 
 export function servicesOff(env = process.env) {
   return new Set((env.SERVICES_OFF || "").split(",").map((s) => s.trim()).filter(Boolean));
@@ -20,7 +21,7 @@ export function createUpstreamCheck(opts = {}) {
   const seen = new Map(); // url → { at, result }
 
   // → { ok: true } | { ok: false, reason }
-  return async function selling(url) {
+  async function selling(url) {
     const hit = seen.get(url);
     if (hit && now() - hit.at < ttlMs) return hit.result;
     let result;
@@ -32,7 +33,14 @@ export function createUpstreamCheck(opts = {}) {
     }
     seen.set(url, { at: now(), result });
     return result;
-  };
+  }
+  // The last answer and when it came, without asking: what /status shows. → { at, result } | undefined
+  selling.peek = (url) => seen.get(url);
+  // Ask again only the services whose last answer is older than `maxAgeMs`: a service buyers are calling is
+  // already fresh, so this adds questions only for the quiet ones, at most one per service per `maxAgeMs`.
+  selling.refreshOlderThan = (urls, maxAgeMs) =>
+    Promise.all(urls.filter((u) => !(now() - (seen.get(u)?.at ?? -Infinity) < maxAgeMs)).map((u) => selling(u)));
+  return selling;
 }
 
 // Would the Kaspa service refuse this input? The gateways refuse an input they cannot serve before asking for
@@ -105,4 +113,4 @@ export function gatewayRequestUrl(serviceUrl, info, query = {}) {
 }
 
 // What the buyer is told.
-export const badInputAnswer = (reason) => ({ ok: false, error: "this request cannot be served — you were not charged", reason });
+export const badInputAnswer = (reason) => ({ ok: false, error: "this request cannot be served — you were not charged", reason, ...outcome("bad_input") });

@@ -6,6 +6,7 @@
 // and notes it for the request log (request-log.mjs writes `refused`). An unpaid 402, the ordinary
 // offer, is left as it is.
 import { paymentOf } from "./request-log.mjs";
+import { outcome } from "./outcomes.mjs";
 
 const decode = (v) => { try { return JSON.parse(Buffer.from(String(v), "base64").toString("utf8")); } catch { return null; } };
 
@@ -48,19 +49,32 @@ export function refusalBody(body, { stage, reason }) {
       : "your payment was refused — you were not charged",
     reason: reason ?? "the payment facilitator gave no reason",
     stage,
+    // a settlement was attempted and the facilitator says it failed: charged is "unknown", not false (outcomes.mjs)
+    ...outcome(stage === "settlement" ? "settlement_failed" : "payment_refused"),
   };
 }
 
-// Express middleware; mount it before the payment middleware.
+// Express middleware; mount it before the payment middleware. The paid handler sets `res.locals.answered` just before
+// it sends a result; an error after that comes from the settlement, which was attempted, so `charged` is "unknown".
+// Besides the 402 of a refused payment, the x402 middleware answers 402 with an empty body when the settlement throws,
+// and 502 when the facilitator fails (@x402/express 2.19 dist/cjs/index.js, sendFacilitatorError and the settlement
+// catch); those get their fields here too.
 export function explainRefusedPayments({ log = console.error } = {}) {
   return (req, res, next) => {
     if (!paymentOf(req.headers).paid) return next();
     const json = res.json.bind(res);
     res.json = (body) => {
-      if (res.statusCode !== 402) return json(body);
+      if (res.statusCode !== 402 && res.statusCode !== 502) return json(body);
       const refusal = refusalOf((name) => res.getHeader(name));
+      if (res.locals.answered) refusal.stage = "settlement";
       res.locals.refused = `${refusal.stage}: ${refusal.reason ?? "no reason given"}`;
       log(`payment refused at ${refusal.stage} (buyer not charged): ${refusal.reason ?? "no reason given"}`);
+      if (res.statusCode === 502) {
+        const reason = refusal.reason ?? tidyReason(body?.error);
+        return json(refusal.stage === "settlement"
+          ? refusalBody(body, { stage: "settlement", reason })
+          : { ...refusalBody(body, { stage: "verification", reason }), ...outcome("facilitator_unavailable") });
+      }
       return json(refusalBody(body, refusal));
     };
     next();

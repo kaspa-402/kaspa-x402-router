@@ -22,6 +22,8 @@ import { createKasPayer, refusedByPayerLimits } from "./kas-payer.mjs";
 import { OUTPUT_EXAMPLES } from "./output-examples.mjs";
 import { createUpstreamCheck, servicesOff, createInputCheck, gatewayRequestUrl, badInputAnswer } from "./upstream.mjs";
 import { createTargetHealth, served, FAILED_BASE_CALL } from "./target-health.mjs";
+import { outcome } from "./outcomes.mjs";
+import { statusBody, cachedStatus } from "./status.mjs";
 config({ path: process.env.ENV_FILE || ".env" });
 
 const { EVM_ADDRESS, EVM_NETWORK, FACILITATOR_URL, PORT, KX402, KX402_CONFIG, ROUTER_SECRET } = process.env;
@@ -90,7 +92,7 @@ const hasPayment = (req) => !!(req.get("payment-signature") || req.get("x-paymen
 
 // --- discovery files (free) ---
 app.get("/openapi.json", (_req, res) => {
-  if (!rateState().ok) return res.status(503).json({ error: "not quoting: the KAS-USD rate is unavailable" });
+  if (!rateState().ok) return res.status(503).json({ error: "not quoting: the KAS-USD rate is unavailable", ...outcome("rate_unavailable") });
   res.json(openapiDocument({ baseUrl: BASE_URL, prices: currentPrices(), payOn: PAY_ON }));
 });
 app.get("/llms.txt", (_req, res) => {
@@ -130,13 +132,13 @@ function refusedBeforeGate(svc, res) {
   const rate = rateState();
   if (!rate.ok) {
     res.set("retry-after", "60");
-    res.status(503).json({ error: "not quoting: the KAS-USD rate is unavailable", detail: rate.reason });
+    res.status(503).json({ error: "not quoting: the KAS-USD rate is unavailable", detail: rate.reason, ...outcome("rate_unavailable") });
     return true;
   }
   const over = limiter.check("inbound", costUsd(svc.usd));
   if (over) {
     if (over.kind === "day") res.set("retry-after", "3600");
-    res.status(503).json({ error: `not available: the router's payout limit (per ${over.kind}) is reached` });
+    res.status(503).json({ error: `not available: the router's payout limit (per ${over.kind}) is reached`, ...outcome(over.kind === "day" ? "payout_limit_day" : "payout_limit_call") });
     return true;
   }
   return false;
@@ -149,13 +151,13 @@ function refusedBeforeGate(svc, res) {
 app.get("/call/:service", async (req, res, next) => {
   const svc = SERVICES[req.params.service];
   if (!svc || !SERVICE_INFO[req.params.service]) {
-    return res.status(404).json({ error: `unknown service '${req.params.service}'; choose one of: ${Object.keys(SERVICE_INFO).join(", ")}` });
+    return res.status(404).json({ error: `unknown service '${req.params.service}'; choose one of: ${Object.keys(SERVICE_INFO).join(", ")}`, ...outcome("unknown_service") });
   }
   if (refusedBeforeGate(svc, res)) return;
   const why = await unavailable(req.params.service);
   if (why) {
     res.set("retry-after", "300");
-    return res.status(503).json({ error: `service '${req.params.service}' is not available right now — no payment is asked`, detail: why });
+    return res.status(503).json({ error: `service '${req.params.service}' is not available right now — no payment is asked`, detail: why, ...outcome("service_not_ready") });
   }
   if (await refusedInput(req.params.service, req.query, res)) return;
   next();
@@ -173,12 +175,12 @@ app.get("/call", async (req, res, next) => {
     const why = await unavailable(svc);
     if (why) {
       res.set("retry-after", "300");
-      return res.status(503).json({ error: `service '${svc}' is not available right now — no payment is asked`, detail: why });
+      return res.status(503).json({ error: `service '${svc}' is not available right now — no payment is asked`, detail: why, ...outcome("service_not_ready") });
     }
     if (SERVICE_INFO[svc] && await refusedInput(svc, req.query, res)) return;
   } else {
     const choices = Object.keys(SERVICES).join(", ");
-    if (svc !== undefined) return res.status(400).json({ error: `unknown service '${svc}'; choose one of: ${choices}` });
+    if (svc !== undefined) return res.status(400).json({ error: `unknown service '${svc}'; choose one of: ${choices}`, ...outcome("unknown_service") });
     // Bare /call is gone: it was one catalog entry for every service, with one price and an old
     // description. Each service has its own resource; a catalog that asks here is told so.
     return res.status(410).json(goneAnswer(BASE_URL));
@@ -205,6 +207,24 @@ const routes = {
 // Typical latency per service, from the operator's own paid calls in the request log; read at start and hourly.
 let latency = typicalLatencyFromFile();
 setInterval(() => { latency = typicalLatencyFromFile(); }, 3_600_000).unref();
+
+// GET /status (status.mjs): built from what the router already knows, cached for STATUS_CACHE_S. A visitor never
+// causes a gateway request. So that a quiet service still shows a recent answer, the router itself asks the gateways
+// whose last answer is older than STATUS_REFRESH_MIN minutes, on a timer: a service buyers are calling costs nothing
+// extra, a quiet one at most one question per interval.
+const SOLD = Object.keys(SERVICE_INFO).filter((k) => SERVICES[k]);
+const status = cachedStatus(() => statusBody({
+  ids: SOLD, off: OFF, urlOf: (id) => SERVICES[id].url, peek: selling.peek, quoting: rateState().ok,
+  dayLimitReached: (id) => limiter.check("inbound", costUsd(SERVICES[id].usd))?.kind === "day", latency, now: Date.now(),
+}), { ttlMs: Number(process.env.STATUS_CACHE_S || "30") * 1000 });
+const STATUS_REFRESH_MS = Number(process.env.STATUS_REFRESH_MIN || "10") * 60_000;
+const refreshQuiet = () => selling.refreshOlderThan(SOLD.filter((id) => !OFF.has(id)).map((id) => SERVICES[id].url), STATUS_REFRESH_MS).catch(() => {});
+refreshQuiet();
+setInterval(refreshQuiet, STATUS_REFRESH_MS).unref();
+app.get("/status", (_req, res) => {
+  res.set("cache-control", `public, max-age=${Number(process.env.STATUS_CACHE_S || "30")}`);
+  res.json(status());
+});
 for (const [id, info] of Object.entries(SERVICE_INFO)) {
   if (!SERVICES[id]) continue;
   routes[`GET /call/${id}`] = {
@@ -241,12 +261,12 @@ app.use(paymentMiddleware(routes, resourceServer));
 async function handleCall(service, params, res) {
   const svc = SERVICES[service];
   if (!svc) {
-    return res.status(400).json({ error: `unknown service '${service}'; choose one of: ${Object.keys(SERVICES).join(", ")}` });
+    return res.status(400).json({ error: `unknown service '${service}'; choose one of: ${Object.keys(SERVICES).join(", ")}`, ...outcome("unknown_service") });
   }
   // A call that cannot be served as asked is refused before any KAS is paid; the buyer is not charged.
   const missing = SERVICE_INFO[service] ? missingParams(SERVICE_INFO[service], params) : [];
   if (missing.length) {
-    return res.status(400).json({ ok: false, error: `missing parameter: ${missing.join(", ")} — you were not charged` });
+    return res.status(400).json({ ok: false, error: `missing parameter: ${missing.join(", ")} — you were not charged`, ...outcome("missing_parameter") });
   }
   const qs = new URLSearchParams(params).toString();
   const targetUrl = qs ? `${svc.url}?${qs}` : svc.url;
@@ -262,19 +282,21 @@ async function handleCall(service, params, res) {
     // The payment is settled when this handler has answered. A buyer whose connection has closed by now would be
     // charged for an answer nobody receives, so the answer is an error status instead: that cancels the settlement.
     if (res.locals.clientGone?.()) return goneNotCharged(res, service, true);
+    res.locals.answered = true; // from here an error comes from the settlement (refused-payment.mjs)
     res.json({ schemaVersion: ANSWER_SCHEMA_VERSION, ok: true, via: "kaspa-x402-router", service, kaspaSettlement: settlement, result });
   } catch (e) {
     if (e instanceof ClientGone) return goneNotCharged(res, service, false);
     if (e instanceof LimitExceeded || e.name === "RateUnavailable") {
       // Nothing was paid. A >=400 answer cancels the USDC settlement, so the buyer is not charged.
       console.error("call refused before the KAS leg:", e.message);
-      return res.status(503).json({ ok: false, error: "not available right now — you were not charged", detail: e.name === "LimitExceeded" ? `payout limit (per ${e.kind})` : "KAS-USD rate unavailable" });
+      return res.status(503).json({ ok: false, error: "not available right now — you were not charged", detail: e.name === "LimitExceeded" ? `payout limit (per ${e.kind})` : "KAS-USD rate unavailable",
+        ...outcome(e.name === "LimitExceeded" ? (e.kind === "day" ? "payout_limit_day" : "payout_limit_call") : "rate_unavailable") });
     }
     if (refusedByPayerLimits(e)) {
       // kx402 refused before signing, for the operator's spending limits: no KAS was paid, and the >=400 answer
       // cancels the USDC settlement. 503 like the router's own payout limits: the service is there, but not now.
       console.error("call refused by the payer's spending limits:", String(e.message ?? e).slice(0, 300));
-      return res.status(503).json({ ok: false, error: "not available right now — you were not charged", detail: "payer spending limit" });
+      return res.status(503).json({ ok: false, error: "not available right now — you were not charged", detail: "payer spending limit", ...outcome("payer_limit") });
     }
     // The x402 middleware settles the USDC AFTER the handler and CANCELS on a >=400 response (see
     // @x402/express: `if (res.statusCode >= 400) cancellationDispatcher.cancel()`), so an error status
@@ -284,7 +306,7 @@ async function handleCall(service, params, res) {
     console.error("kaspa leg failed — USDC settlement auto-cancelled (buyer not charged):", String(e).slice(0, 300));
     // 500, not 502: the proxy in front of the router replaces an origin's 502 with its own HTML error
     // page, and the buyer then never reads that they were not charged (seen on mainnet, 2026-12-25).
-    res.status(500).json({ ok: false, error: "the Kaspa service did not return a result — you were not charged" });
+    res.status(500).json({ ok: false, error: "the Kaspa service did not return a result — you were not charged", ...outcome("kaspa_leg_failed") });
   }
 }
 
@@ -294,7 +316,7 @@ class ClientGone extends Error {}
 function goneNotCharged(res, service, kasPaid) {
   res.locals.undelivered = GONE_NOT_CHARGED;
   console.error(`${service}: ${GONE_NOT_CHARGED}${kasPaid ? " (the Kaspa service had been paid)" : ""}`);
-  return res.status(CLIENT_GONE).json({ ok: false, error: "the connection closed before the answer was ready — you were not charged" });
+  return res.status(CLIENT_GONE).json({ ok: false, error: "the connection closed before the answer was ready — you were not charged", ...outcome("client_gone") });
 }
 
 app.get("/call/:service", (req, res) => handleCall(req.params.service, req.query, res));
@@ -304,19 +326,19 @@ app.get("/call", (req, res) => { const { service, ...rest } = req.query; return 
 // (secret-gated) to have the router pay the target Base x402 service and return its result.
 app.get("/outbound", async (req, res) => {
   if (!ROUTER_SECRET || req.get("x-gateway-secret") !== ROUTER_SECRET) {
-    return res.status(403).json({ error: "forbidden" });
+    return res.status(403).json({ error: "forbidden", ...outcome("forbidden") });
   }
   const { target, body: bodyParam, tierMax: tierMaxRaw, ...rest } = req.query;
   const t = BASE_TARGETS[target];
   if (!t) {
-    return res.status(400).json({ error: `unknown base target '${target}'; choose: ${Object.keys(BASE_TARGETS).join(", ")}` });
+    return res.status(400).json({ error: `unknown base target '${target}'; choose: ${Object.keys(BASE_TARGETS).join(", ")}`, ...outcome("outbound_bad_request") });
   }
   // Tier ceiling: how much USD this request's KAS actually covers. provider2 sets it authoritatively
   // per collecting gateway (the caller can't) and defaults conservatively. A target priced above the
   // ceiling means the caller paid a cheap-tier gateway for a pricey service → refuse before paying.
   const tierMax = Number(tierMaxRaw ?? 0.02);
   if (t.usd > tierMax + 1e-9) {
-    return res.status(400).json({ error: `target '${target}' ($${t.usd}) exceeds this gateway's tier ceiling ($${tierMax}) — use the higher-tier outbound gateway` });
+    return res.status(400).json({ error: `target '${target}' ($${t.usd}) exceeds this gateway's tier ceiling ($${tierMax}) — use the higher-tier outbound gateway`, ...outcome("outbound_bad_request") });
   }
   const method = t.method || "GET";
   let url, body;
@@ -325,7 +347,7 @@ app.get("/outbound", async (req, res) => {
     // POST targets take their input as a JSON body, passed by the caller as ?body=<json>.
     if (method === "POST") body = bodyParam ? JSON.parse(bodyParam) : {};
   } catch (e) {
-    return res.status(400).json({ error: method === "POST" && bodyParam ? "invalid 'body' param (must be JSON)" : String(e.message) });
+    return res.status(400).json({ error: method === "POST" && bodyParam ? "invalid 'body' param (must be JSON)" : String(e.message), ...outcome("outbound_bad_request") });
   }
   // KAS was already collected upstream from here on: every refusal and failure below is written to
   // the failed-outbound log and answered with an error status, so the collecting gateway records the
@@ -333,7 +355,7 @@ app.get("/outbound", async (req, res) => {
   const fail = (status, error, extra = {}) => {
     logFailedOutbound({ target, status, error, ...(extra.base ? { baseStatus: extra.base.status } : {}) });
     console.error("outbound failed (KAS already collected):", target, error);
-    return res.status(status).json({ ok: false, error, ...extra });
+    return res.status(status).json({ ok: false, error, ...extra, ...outcome("outbound_not_served") });
   };
   const health = targetHealth.status()[target];
   if (!health.ok) return fail(503, "base target unavailable — base service not paid", { detail: health.reason });

@@ -74,7 +74,8 @@ test("the gateway is asked the declared parameters only, and not at all without 
 });
 
 test("the buyer is told why, and that nothing was charged", () => {
-  assert.deepEqual(badInputAnswer("not about Kaspa"), { ok: false, error: "this request cannot be served — you were not charged", reason: "not about Kaspa" });
+  assert.deepEqual(badInputAnswer("not about Kaspa"), { ok: false, error: "this request cannot be served — you were not charged", reason: "not about Kaspa",
+    code: "bad_input", charged: false, retryable: false, retryAfterSeconds: null });
 });
 
 test("a flood of requests with input cannot cost more than the budget", async () => {

@@ -29,7 +29,8 @@ test("a reason is one line and names no address", () => {
 
 test("the buyer reads the reason in the body, in plain words", () => {
   const body = refusalBody({}, { stage: "verification", reason: "invalid_exact_evm_payload_signature" });
-  assert.deepEqual(body, { ok: false, error: "your payment was refused — you were not charged", reason: "invalid_exact_evm_payload_signature", stage: "verification" });
+  assert.deepEqual(body, { ok: false, error: "your payment was refused — you were not charged", reason: "invalid_exact_evm_payload_signature", stage: "verification",
+    code: "payment_refused", charged: false, retryable: false, retryAfterSeconds: null });
   assert.match(refusalBody({}, { stage: "settlement", reason: null }).error, /could not be settled — you were not charged/);
   assert.equal(refusalBody(undefined, { stage: "verification", reason: null }).reason, "the payment facilitator gave no reason");
 });
@@ -68,4 +69,25 @@ test("a facilitator's JSON error keeps its own words, not the correlation id, an
   const raw = 'Facilitator verify failed (400): {"correlationId":"a71ecea29b113aaa-IAD","errorLink":"https://docs.cdp.coinbase.com/api-reference/v2/errors#invalid-request","errorType":"invalid_request","errorMessage":"resource.description: must be at most 500 characters; payer 0xCB3f38582762CF22814968a789642c8717619dd9 to kaspa:qrr43z2283zrrsy5tvfmjka2j6xzggvzn5nrvq89lys5mutpf0kuzf9zufv77"}';
   assert.equal(tidyReason(raw), "Facilitator verify failed (400): invalid_request: resource.description: must be at most 500 characters; payer 0x… to kaspa:…");
   assert.equal(tidyReason("Facilitator verify failed (400): {not json"), "Facilitator verify failed (400): {not json");
+});
+
+test("after the handler answered, a refusal comes from the settlement: charged is \"unknown\", never false", () => {
+  const mw = explainRefusedPayments({ log: () => {} });
+  for (const [status, h] of [[402, {}], [402, { "payment-required": b64({ error: "x" }) }], [502, {}]]) {
+    const res = fakeRes(status, h);
+    res.locals.answered = true;                    // server.mjs sets it just before sending a result
+    mw({ headers: PAID }, res, () => {});
+    res.json(status === 502 ? { error: "facilitator settle failed" } : {});
+    assert.equal(res.sent.code, "settlement_failed", `${status}`);
+    assert.equal(res.sent.charged, "unknown", `${status}`);
+  }
+});
+
+test("a facilitator failure while the payment is checked: not charged, try again in a minute", () => {
+  const mw = explainRefusedPayments({ log: () => {} });
+  const res = fakeRes(502);
+  mw({ headers: PAID }, res, () => {});
+  res.json({ error: "Facilitator verify failed (503): {\"errorMessage\":\"down\"}" });
+  assert.deepEqual([res.sent.code, res.sent.charged, res.sent.retryable, res.sent.retryAfterSeconds], ["facilitator_unavailable", false, true, 60]);
+  assert.match(res.sent.reason, /down/);
 });
