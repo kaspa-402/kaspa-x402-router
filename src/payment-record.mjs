@@ -12,11 +12,14 @@
 // An entry is kept until its authorization expires (validBefore; at most MAX_KEEP_S ahead) plus PRUNE_MARGIN_S:
 // after that the token contract itself refuses the authorization, and the facilitator's refusal says so.
 //
-// Every failed settlement also goes, with its payer and nonce, on a private list (SETTLEMENT_FAILED_LIST, mode 0600):
-// the operator's on-chain check reads it to see whether the authorization was used anyway. That file stays on the
-// operator's machine; nothing in it is logged or answered.
+// Every settlement also goes, with its payer and nonce, on a private list (SETTLEMENT_FAILED_LIST, mode 0600) the
+// moment it is asked ("settling", written and fsync'd before the facilitator is called). It leaves the list when the
+// settlement confirms; a failed one stays, marked "failed". So the list holds only settlements whose outcome the router
+// does not know: failed ones, and ones a crash or restart cut off while settling. The operator's on-chain check reads
+// it to see whether each authorization was used anyway. That file stays on the operator's machine; nothing in it is
+// logged or answered. Entries leave it PRUNE_MARGIN_S after their authorization expires.
 import { createHash } from "node:crypto";
-import { openSync, writeSync, fsyncSync, closeSync, renameSync, readFileSync, mkdirSync, appendFileSync, chmodSync } from "node:fs";
+import { openSync, writeSync, fsyncSync, closeSync, renameSync, readFileSync, mkdirSync, chmodSync } from "node:fs";
 import { dirname } from "node:path";
 
 export const PRUNE_MARGIN_S = 24 * 3600;
@@ -55,12 +58,48 @@ function writeAtomic(file, text) {
   try { const d = openSync(dirname(file), "r"); try { fsyncSync(d); } finally { closeSync(d); } } catch { /* a directory fsync is not offered everywhere */ }
 }
 
+// The private list: one JSON line per settlement whose outcome is not known. Only this process writes it, and every
+// write is synchronous, so a rewrite never races an append.
+function privateList(path, now) {
+  const id = (e) => `${e.network}|${e.payer}|${e.nonce}`;
+  const read = () => { try { return readFileSync(path, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)); } catch { return []; } };
+  const write = (lines) => { writeAtomic(path, lines.map((l) => JSON.stringify(l) + "\n").join("")); try { chmodSync(path, 0o600); } catch { /* made 0600 */ } };
+  const line = (auth, state, extra = {}) => ({ state, ts: now(), network: auth.network, asset: auth.asset, payer: auth.payer,
+    nonce: auth.nonce, validBefore: auth.validBefore, resource: auth.resource, ...extra });
+  return {
+    // Appended and fsync'd before the settlement is asked: a crash after this leaves it for the on-chain check.
+    settling(auth) {
+      mkdirSync(dirname(path), { recursive: true });
+      const fd = openSync(path, "a", 0o600);
+      try { writeSync(fd, JSON.stringify(line(auth, "settling")) + "\n"); fsyncSync(fd); } finally { closeSync(fd); }
+      try { chmodSync(path, 0o600); } catch { /* made 0600 */ }
+    },
+    // Confirmed: nothing left to check, so it leaves the list.
+    settled(auth) {
+      const lines = read();
+      const left = lines.filter((l) => id(l) !== id(auth));
+      if (left.length !== lines.length) write(left);
+    },
+    // Not confirmed: its "settling" line becomes one "failed" line.
+    failed(auth, reason) { write([...read().filter((l) => id(l) !== id(auth)), line(auth, "failed", { reason })]); },
+    prune(margin, maxKeep) {
+      const t = now();
+      const lines = read();
+      const left = lines.filter((l) => (l.validBefore ?? (l.ts + maxKeep)) + margin >= t);
+      if (left.length !== lines.length) write(left);
+      return lines.length - left.length;
+    },
+    read,
+  };
+}
+
 // file: where the durable states live (null: memory only, for tests). failedList: the private list, or null.
 export function createPaymentRecord({ file = null, failedList = null, now = () => Math.floor(Date.now() / 1000) } = {}) {
   let entries = {};
   if (file) {
     try { entries = JSON.parse(readFileSync(file, "utf8")).entries ?? {}; } catch { entries = {}; }
   }
+  const list = failedList ? privateList(failedList, now) : null;
   const claims = new Map(); // key → token, for requests still in the handler (memory only)
   let nextToken = 1;
 
@@ -96,19 +135,15 @@ export function createPaymentRecord({ file = null, failedList = null, now = () =
     release(auth, token) {
       if (auth && claims.get(auth.key) === token) claims.delete(auth.key);
     },
-    settling(auth) { if (auth) put(auth, "settling"); },
-    settled(auth) { if (auth) put(auth, "settled"); },
+    settling(auth) { if (!auth) return; put(auth, "settling"); list?.settling(auth); },
+    settled(auth) { if (!auth) return; put(auth, "settled"); list?.settled(auth); },
     failed(auth, { reason = null } = {}) {
       if (!auth) return;
       put(auth, "failed");
-      if (failedList) {
-        mkdirSync(dirname(failedList), { recursive: true });
-        appendFileSync(failedList, JSON.stringify({ ts: now(), network: auth.network, asset: auth.asset, payer: auth.payer,
-          nonce: auth.nonce, validBefore: auth.validBefore, resource: auth.resource, reason }) + "\n", { mode: 0o600 });
-        try { chmodSync(failedList, 0o600); } catch { /* best effort: the file was made 0600 */ }
-      }
+      list?.failed(auth, reason);
     },
-    prune() { const n = prune(); if (n) save(); return n; },
+    prune() { const n = prune(); if (n) save(); list?.prune(PRUNE_MARGIN_S, MAX_KEEP_S); return n; },
+    privateList: () => list?.read() ?? [],
     size: () => Object.keys(entries).length,
   };
 }
