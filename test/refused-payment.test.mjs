@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { tidyReason, refusalOf, refusalBody, explainRefusedPayments } from "../src/refused-payment.mjs";
+import { tidyReason, refusalOf, refusalBody, explainRefusedPayments, REFUSED_WORDS, SETTLEMENT_FAILED_WORDS } from "../src/refused-payment.mjs";
 import { requestRecord } from "../src/request-log.mjs";
 
 const b64 = (o) => Buffer.from(JSON.stringify(o)).toString("base64");
@@ -29,9 +29,10 @@ test("a reason is one line and names no address", () => {
 
 test("the buyer reads the reason in the body, in plain words", () => {
   const body = refusalBody({}, { stage: "verification", reason: "invalid_exact_evm_payload_signature" });
-  assert.deepEqual(body, { ok: false, error: "your payment was refused — you were not charged", reason: "invalid_exact_evm_payload_signature", stage: "verification",
+  assert.deepEqual(body, { ok: false, error: REFUSED_WORDS, reason: "invalid_exact_evm_payload_signature", stage: "verification",
     code: "payment_refused", charged: false, retryable: false, retryAfterSeconds: null });
-  assert.match(refusalBody({}, { stage: "settlement", reason: null }).error, /could not be settled — you were not charged/);
+  assert.equal(refusalBody({}, { stage: "settlement", reason: null }).error, SETTLEMENT_FAILED_WORDS);
+  assert.equal(SETTLEMENT_FAILED_WORDS, "the payment's settlement did not complete, and we can't confirm whether you were charged. Check your balance before paying again.");
   assert.equal(refusalBody(undefined, { stage: "verification", reason: null }).reason, "the payment facilitator gave no reason");
 });
 

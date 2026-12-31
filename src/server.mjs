@@ -24,6 +24,7 @@ import { createUpstreamCheck, servicesOff, createInputCheck, gatewayRequestUrl, 
 import { createTargetHealth, served, FAILED_BASE_CALL } from "./target-health.mjs";
 import { outcome } from "./outcomes.mjs";
 import { statusBody, cachedStatus } from "./status.mjs";
+import { createPaymentRecord, recordSettlements } from "./payment-record.mjs";
 config({ path: process.env.ENV_FILE || ".env" });
 
 const { EVM_ADDRESS, EVM_NETWORK, FACILITATOR_URL, PORT, KX402, KX402_CONFIG, ROUTER_SECRET } = process.env;
@@ -45,6 +46,14 @@ const ACCEPTS = acceptsFromEnv();
 const PAY_ON = payOnText(ACCEPTS);
 const resourceServer = new x402ResourceServer(facilitatorClient);
 for (const a of ACCEPTS) resourceServer.register(a.network, new ExactEvmScheme());
+// The payments this router has settled or is settling, kept across restarts, so the same payment sent again is told
+// what happened to it (payment-record.mjs). Failed settlements also go on the operator's private list.
+const paymentRecord = createPaymentRecord({
+  file: process.env.PAYMENT_RECORD_FILE || process.env.HOME + "/.k402/router-payment-record.json",
+  failedList: process.env.SETTLEMENT_FAILED_LIST || process.env.HOME + "/.k402/router-settlement-failed.jsonl",
+});
+recordSettlements(resourceServer, paymentRecord);
+setInterval(() => paymentRecord.prune(), 3_600_000).unref();
 
 // Payout limits per call and per UTC day, for each corridor (limits.mjs). Bad values stop the start.
 const limiter = createLimiter({ file: ledgerPath(), limits: limitsFromEnv() });
@@ -254,8 +263,9 @@ for (const [id, info] of Object.entries(SERVICE_INFO)) {
     } : {},
   };
 }
-// a refused payment is answered with its reason in the body, and logged (refused-payment.mjs)
-app.use(explainRefusedPayments());
+// a refused payment is answered with its reason in the body, and logged; a payment an earlier request holds or used is
+// answered with what happened to that request (refused-payment.mjs)
+app.use(explainRefusedPayments({ record: paymentRecord }));
 app.use(paymentMiddleware(routes, resourceServer));
 
 async function handleCall(service, params, res) {

@@ -7,6 +7,10 @@
 // offer, is left as it is.
 import { paymentOf } from "./request-log.mjs";
 import { outcome } from "./outcomes.mjs";
+import { authorizationOfHeader } from "./payment-record.mjs";
+
+export const SETTLEMENT_FAILED_WORDS = "the payment's settlement did not complete, and we can't confirm whether you were charged. Check your balance before paying again.";
+export const REFUSED_WORDS = "your payment was refused for this request — this request did not charge you. This speaks for this request only, not for any other request made with the same payment";
 
 const decode = (v) => { try { return JSON.parse(Buffer.from(String(v), "base64").toString("utf8")); } catch { return null; } };
 
@@ -44,13 +48,26 @@ export function refusalBody(body, { stage, reason }) {
   return {
     ...(body && typeof body === "object" ? body : {}),
     ok: false,
-    error: stage === "settlement"
-      ? "your payment could not be settled — you were not charged"
-      : "your payment was refused — you were not charged",
+    error: stage === "settlement" ? SETTLEMENT_FAILED_WORDS : REFUSED_WORDS,
     reason: reason ?? "the payment facilitator gave no reason",
     stage,
     // a settlement was attempted and the facilitator says it failed: charged is "unknown", not false (outcomes.mjs)
     ...outcome(stage === "settlement" ? "settlement_failed" : "payment_refused"),
+  };
+}
+
+// The answer to a payment this router has already taken for an earlier request (payment-record.mjs). `state` is that
+// earlier request's: "settled" → it was charged; otherwise ("in_handler", "settling", "failed") it is not yet known.
+export function alreadyUsedBody(state) {
+  const settled = state === "settled";
+  return {
+    ok: false,
+    error: settled
+      ? "this payment was already used: the earlier request with this payment was charged. This request was not served; sign a new payment to call again"
+      : state === "failed"
+        ? "this payment was already used by an earlier request whose settlement did not complete, and we can't confirm whether it was charged. This request was not served; check your balance before paying again"
+        : "this payment is already in use by an earlier request that is still being completed; whether it is charged is not known yet. This request was not served",
+    ...outcome("payment_already_used", settled ? {} : { charged: "unknown" }),
   };
 }
 
@@ -59,16 +76,32 @@ export function refusalBody(body, { stage, reason }) {
 // Besides the 402 of a refused payment, the x402 middleware answers 402 with an empty body when the settlement throws,
 // and 502 when the facilitator fails (@x402/express 2.19 dist/cjs/index.js, sendFacilitatorError and the settlement
 // catch); those get their fields here too.
-export function explainRefusedPayments({ log = console.error } = {}) {
+// With `record` (payment-record.mjs), a payment whose authorization an earlier request holds or used is answered here,
+// 409, before it reaches the payment gate: the Kaspa service is not paid twice for one payment, and the buyer reads
+// what happened to the earlier request. A 409, not a 402, so that a paying client does not take it as an offer.
+export function explainRefusedPayments({ log = console.error, record = null } = {}) {
   return (req, res, next) => {
     if (!paymentOf(req.headers).paid) return next();
+    const auth = record ? authorizationOfHeader(req.headers) : null;
+    if (auth) {
+      const earlier = record.stateOf(auth.key);
+      if (earlier) {
+        res.locals.refused = `already used: earlier request ${earlier}`;
+        log(`payment already used by an earlier request (${earlier}); not served`);
+        return res.status(409).json(alreadyUsedBody(earlier));
+      }
+      const token = record.claim(auth);
+      res.on("close", () => record.release(auth, token));
+    }
     const json = res.json.bind(res);
     res.json = (body) => {
       if (res.statusCode !== 402 && res.statusCode !== 502) return json(body);
       const refusal = refusalOf((name) => res.getHeader(name));
       if (res.locals.answered) refusal.stage = "settlement";
       res.locals.refused = `${refusal.stage}: ${refusal.reason ?? "no reason given"}`;
-      log(`payment refused at ${refusal.stage} (buyer not charged): ${refusal.reason ?? "no reason given"}`);
+      log(refusal.stage === "settlement"
+        ? `payment's settlement did not complete (charged unknown): ${refusal.reason ?? "no reason given"}`
+        : `payment refused at verification (not charged by this request): ${refusal.reason ?? "no reason given"}`);
       if (res.statusCode === 502) {
         const reason = refusal.reason ?? tidyReason(body?.error);
         return json(refusal.stage === "settlement"

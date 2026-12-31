@@ -10,7 +10,8 @@
 // It is "unknown" where a settlement was attempted and its outcome is not confirmed (the facilitator answered
 // that it did not settle, but a transfer can still land), and where the router cannot see whether the payer was
 // charged upstream. It is true where a payment is known to have been taken and the request was not served: the
-// outbound corridor, where a collecting gateway took the KAS before calling the router.
+// outbound corridor, where a collecting gateway took the KAS before calling the router; and a payment sent again
+// after this router settled it (payment_already_used: the earlier request was charged, this one is not served).
 //
 // `retryable` means repeating the same request, with a new payment where one is needed, may succeed without
 // any change to it. `retryAfterSeconds` is there only when a wait is known to be needed; otherwise null.
@@ -35,11 +36,13 @@ export const OUTCOMES = {
   gone: { charged: false, retryable: false, retryAfterSeconds: null,
     meaning: "This resource is gone; each service has its own address (see `services`). No payment is asked or taken." },
   payment_refused: { charged: false, retryable: false, retryAfterSeconds: null,
-    meaning: "The payment facilitator refused the payment at verification (see `reason`). Nothing was settled. A new, valid payment may succeed." },
+    meaning: "The payment facilitator refused the payment at verification (see `reason`). This request did not charge you; it speaks for this request only, not for any other request made with the same payment. A new, valid payment may succeed." },
+  payment_already_used: { charged: true, retryable: false, retryAfterSeconds: null,
+    meaning: "This payment was already used by an earlier request to this router, and that earlier request was charged; this one was not served. `charged` is \"unknown\" while that earlier request is still being completed, or when its settlement did not confirm. Sign a new payment to call again." },
   facilitator_unavailable: { charged: false, retryable: true, retryAfterSeconds: 60,
     meaning: "The payment facilitator could not be reached or failed while checking the payment. Nothing was settled." },
   settlement_failed: { charged: "unknown", retryable: false, retryAfterSeconds: null,
-    meaning: "The service answered, then settling the payment failed (see `reason`). The facilitator reported it as not settled, but check your balance before paying again." },
+    meaning: "The service answered, then the payment's settlement did not complete (see `reason`), and we can't confirm whether you were charged. Check your balance before paying again." },
   kaspa_leg_failed: { charged: false, retryable: true, retryAfterSeconds: 60,
     meaning: "The Kaspa service did not return a result. The settlement was cancelled before it was attempted." },
   client_gone: { charged: false, retryable: true, retryAfterSeconds: null,
