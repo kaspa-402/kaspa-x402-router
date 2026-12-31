@@ -47,7 +47,8 @@ const PAY_ON = payOnText(ACCEPTS);
 const resourceServer = new x402ResourceServer(facilitatorClient);
 for (const a of ACCEPTS) resourceServer.register(a.network, new ExactEvmScheme());
 // The payments this router has settled or is settling, kept across restarts, so the same payment sent again is told
-// what happened to it (payment-record.mjs). Failed settlements also go on the operator's private list.
+// what happened to it (payment-record.mjs). Settlements whose outcome is not known (failed, or cut off by a crash)
+// stay on the operator's private list.
 const paymentRecord = createPaymentRecord({
   file: process.env.PAYMENT_RECORD_FILE || process.env.HOME + "/.k402/router-payment-record.json",
   failedList: process.env.SETTLEMENT_FAILED_LIST || process.env.HOME + "/.k402/router-settlement-failed.jsonl",

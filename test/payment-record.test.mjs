@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, statSync, existsSync } from "node:fs";
+import { mkdtempSync, readFileSync, statSync, existsSync, appendFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import express from "express";
@@ -65,9 +65,92 @@ test("a failed settlement goes on the private list, with payer and nonce, mode 0
   const r = createPaymentRecord({ file: join(d, "rec.json"), failedList, now: () => 5 });
   r.failed(authorizationOf(payload("0x09")), { reason: "boom" });
   const line = JSON.parse(readFileSync(failedList, "utf8").trim());
-  assert.deepEqual(line, { ts: 5, network: "eip155:8453", asset: USDC.toLowerCase(), payer: PAYER.toLowerCase(), nonce: "0x09", validBefore: 2_000_000_000, resource: "https://router.example/call/ask", reason: "boom" });
+  assert.deepEqual(line, { state: "failed", ts: 5, network: "eip155:8453", asset: USDC.toLowerCase(), payer: PAYER.toLowerCase(), nonce: "0x09", validBefore: 2_000_000_000, resource: "https://router.example/call/ask", reason: "boom" });
   assert.equal(statSync(failedList).mode & 0o777, 0o600);
   assert.equal(r.stateOf(authorizationOf(payload("0x09")).key), "failed");
+});
+
+test("a settlement goes on the private list when it starts and leaves it when it confirms", () => {
+  const d = dir(); const failedList = join(d, "failed.jsonl");
+  const r = createPaymentRecord({ file: join(d, "rec.json"), failedList, now: () => 7 });
+  const a = authorizationOf(payload("0x0a")); const b = authorizationOf(payload("0x0b"));
+  r.settling(a);
+  assert.deepEqual(r.privateList().map((l) => [l.state, l.nonce, l.payer]), [["settling", "0x0a", PAYER.toLowerCase()]]);
+  assert.equal(statSync(failedList).mode & 0o777, 0o600);
+  r.settling(b);
+  r.settled(a);
+  assert.deepEqual(r.privateList().map((l) => [l.state, l.nonce]), [["settling", "0x0b"]], "a confirmed settlement leaves nothing to check");
+  r.failed(b, { reason: "boom" });
+  assert.deepEqual(r.privateList().map((l) => [l.state, l.nonce, l.reason]), [["failed", "0x0b", "boom"]], "its settling line became one failed line");
+});
+
+test("a crash between the settlement's start and its outcome leaves it on the private list, also after a restart", () => {
+  const d = dir(); const file = join(d, "rec.json"); const failedList = join(d, "failed.jsonl");
+  const r = createPaymentRecord({ file, failedList, now: () => 9 });
+  const a = authorizationOf(payload("0x0c"));
+  r.settling(a);
+  // the process dies here: no settled() or failed() ever runs
+  const again = createPaymentRecord({ file, failedList, now: () => 99 });
+  assert.equal(again.stateOf(a.key), "settling");
+  const lines = again.privateList();
+  assert.equal(lines.length, 1);
+  assert.deepEqual({ state: lines[0].state, ts: lines[0].ts, nonce: lines[0].nonce, payer: lines[0].payer, validBefore: lines[0].validBefore, resource: lines[0].resource },
+    { state: "settling", ts: 9, nonce: "0x0c", payer: PAYER.toLowerCase(), validBefore: 2_000_000_000, resource: "https://router.example/call/ask" });
+  // the same authorization settling again after the restart does not leave a stale line behind once it confirms
+  again.settling(a); again.settled(a);
+  assert.deepEqual(again.privateList(), []);
+});
+
+test("a crash mid-append: after a restart and a failed settlement, every earlier entry and the half line are still there", () => {
+  const d = dir(); const file = join(d, "rec.json"); const failedList = join(d, "failed.jsonl");
+  const r = createPaymentRecord({ file, failedList, now: () => 11 });
+  const a = authorizationOf(payload("0x21")); const b = authorizationOf(payload("0x22")); const c = authorizationOf(payload("0x23"));
+  r.failed(a, { reason: "earlier" });
+  r.settling(b);
+  // the process dies part-way through appending the next line
+  const half = '{"state":"settling","ts":11,"network":"eip155:8453","pay';
+  appendFileSync(failedList, half);
+  const again = createPaymentRecord({ file, failedList, now: () => 12 });
+  assert.deepEqual(again.privateList().map((l) => [l.state, l.nonce]), [["failed", "0x21"], ["settling", "0x22"]], "the half line hides nothing");
+  again.settling(c);
+  assert.ok(readFileSync(failedList, "utf8").includes(half + "\n{"), "the new line starts on a line of its own");
+  again.failed(c, { reason: "boom" });
+  const text = readFileSync(failedList, "utf8");
+  assert.ok(text.split("\n").includes(half), "the half line is kept as it was");
+  assert.deepEqual(again.privateList().map((l) => [l.state, l.nonce]), [["failed", "0x21"], ["settling", "0x22"], ["failed", "0x23"]]);
+});
+
+test("a bad line in the middle survives a settle-confirm rewrite and a prune", () => {
+  const d = dir(); const failedList = join(d, "failed.jsonl");
+  let t = 1_000_000;
+  const r = createPaymentRecord({ file: join(d, "rec.json"), failedList, now: () => t });
+  const a = authorizationOf(payload("0x31", t + 300)); const b = authorizationOf(payload("0x32", t + 300));
+  r.settling(a);
+  appendFileSync(failedList, "not json at all\n");
+  r.settling(b);
+  r.settled(a);
+  assert.equal(readFileSync(failedList, "utf8"), "not json at all\n" + JSON.stringify(r.privateList()[0]) + "\n");
+  t += 300 + PRUNE_MARGIN_S + 1;
+  r.prune();
+  assert.equal(readFileSync(failedList, "utf8"), "not json at all\n", "a line that cannot be read is never pruned away");
+});
+
+test("only a missing private list reads as empty; any other read error is thrown", () => {
+  const d = dir();
+  assert.deepEqual(createPaymentRecord({ failedList: join(d, "none.jsonl") }).privateList(), []);
+  const asDir = join(d, "is-a-dir.jsonl"); mkdirSync(asDir);
+  assert.throws(() => createPaymentRecord({ failedList: asDir }).privateList(), /EISDIR/);
+});
+
+test("the private list drops entries a day after their authorization expires", () => {
+  const d = dir(); const failedList = join(d, "failed.jsonl");
+  let t = 1_000_000;
+  const r = createPaymentRecord({ file: join(d, "rec.json"), failedList, now: () => t });
+  r.failed(authorizationOf(payload("0x0d", t + 300)), { reason: "x" });
+  r.settling(authorizationOf(payload("0x0e", t + 300 + PRUNE_MARGIN_S + 100)));
+  t += 300 + PRUNE_MARGIN_S + 1;
+  r.prune();
+  assert.deepEqual(r.privateList().map((l) => l.nonce), ["0x0e"]);
 });
 
 // A stand-in for the x402 resource server and its express middleware: verification by a facilitator that refuses an
@@ -191,4 +274,27 @@ test("a settlement that fails: the wording, the private list, and the same payme
   assert.equal(second.body.charged, "unknown");
   assert.ok(existsSync(failedList));
   assert.equal(JSON.parse(readFileSync(failedList, "utf8").trim()).nonce, "0x32");
+});
+
+test("the normal path through the server leaves nothing on the private list", async () => {
+  const d = dir(); const failedList = join(d, "failed.jsonl");
+  const record = createPaymentRecord({ file: join(d, "rec.json"), failedList });
+  const s = await serve(record, fakeX402({ chainUsed: new Set() }), 0);
+  const r = await s.call(payload("0x33"));
+  await s.close();
+  assert.equal(r.status, 200);
+  assert.deepEqual(record.privateList(), []);
+});
+
+test("a settlement still in progress is on the private list as settling until it confirms", async () => {
+  const d = dir(); const failedList = join(d, "failed.jsonl");
+  const record = createPaymentRecord({ file: join(d, "rec.json"), failedList });
+  const s = await serve(record, fakeX402({ chainUsed: new Set(), settleMs: 400 }), 0);
+  const firstP = s.call(payload("0x34"));
+  await new Promise((ok) => setTimeout(ok, 200));
+  assert.deepEqual(record.privateList().map((l) => [l.state, l.nonce]), [["settling", "0x34"]], "a crash now would leave it for the on-chain check");
+  const first = await firstP;
+  await s.close();
+  assert.equal(first.status, 200);
+  assert.deepEqual(record.privateList(), []);
 });
