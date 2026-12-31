@@ -24,7 +24,7 @@ test("charged is false only for answers given before the payment gate, refused a
   // Each of these is answered before a payment is verified, refused at verification, or answered >= 400 by the paid
   // handler, which cancels the settlement before it is attempted (server.mjs handleCall; @x402/express).
   const certain = ["rate_unavailable", "payout_limit_day", "payout_limit_call", "service_not_ready", "payer_limit", "bad_input",
-    "missing_parameter", "unknown_service", "gone", "payment_refused", "facilitator_unavailable", "kaspa_leg_failed", "client_gone"];
+    "missing_parameter", "unknown_service", "gone", "payment_unrecognized", "payment_refused", "facilitator_unavailable", "kaspa_leg_failed", "client_gone"];
   assert.deepEqual(Object.keys(OUTCOMES).filter((c) => OUTCOMES[c].charged === false).sort(), [...certain].sort());
   assert.equal(OUTCOMES.settlement_failed.charged, "unknown");   // a settlement was attempted: never "false"
   assert.equal(OUTCOMES.outbound_not_served.charged, true);      // the collecting gateway had taken the KAS

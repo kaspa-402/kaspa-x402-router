@@ -79,10 +79,20 @@ export function alreadyUsedBody(state) {
 // With `record` (payment-record.mjs), a payment whose authorization an earlier request holds or used is answered here,
 // 409, before it reaches the payment gate: the Kaspa service is not paid twice for one payment, and the buyer reads
 // what happened to the earlier request. A 409, not a 402, so that a paying client does not take it as an offer.
+// A paid request whose payment has no authorization the record can key (a network this router does not take, or a
+// payload of another shape) is refused here too, 400 `payment_unrecognized`, before the payment gate: without a key
+// the record could not stop the same payment from reaching the Kaspa service twice.
+export const UNRECOGNIZED_WORDS = "this payment carries no authorization this router recognizes, so it was not accepted. This request was not served and nothing was charged";
+
 export function explainRefusedPayments({ log = console.error, record = null } = {}) {
   return (req, res, next) => {
     if (!paymentOf(req.headers).paid) return next();
     const auth = record ? authorizationOfHeader(req.headers) : null;
+    if (record && !auth) {
+      res.locals.refused = "unrecognized payment: no authorization to key";
+      log("paid request with no recognizable payment authorization; refused before the payment gate");
+      return res.status(400).json({ ok: false, error: UNRECOGNIZED_WORDS, ...outcome("payment_unrecognized") });
+    }
     if (auth) {
       const earlier = record.stateOf(auth.key);
       if (earlier) {

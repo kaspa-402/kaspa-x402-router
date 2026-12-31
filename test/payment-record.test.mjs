@@ -298,3 +298,32 @@ test("a settlement still in progress is on the private list as settling until it
   assert.equal(first.status, 200);
   assert.deepEqual(record.privateList(), []);
 });
+
+test("a paid request with no payment the record can key (a Solana-shaped payload) is refused before the handler", async () => {
+  const record = createPaymentRecord({});
+  let reached = 0;
+  const app = express();
+  app.use(explainRefusedPayments({ record, log: () => {} }));
+  app.get("/call/ask", (req, res) => { reached += 1; res.json({ ok: true }); });
+  const srv = await new Promise((ok) => { const s = app.listen(0, "127.0.0.1", () => ok(s)); });
+  const url = `http://127.0.0.1:${srv.address().port}/call/ask`;
+  // the shape of an x402 exact payment on Solana: a signed transaction, no EVM authorization, no nonce
+  const solana = {
+    x402Version: 2, resource: { url: "https://router.example/call/ask" },
+    accepted: { scheme: "exact", network: "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp", asset: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", amount: "10000", payTo: "So1anaPayTo111111111111111111111111111111111" },
+    payload: { transaction: Buffer.from("a signed solana transaction").toString("base64") },
+  };
+  const r = await fetch(url, { headers: { "payment-signature": b64(solana) } });
+  const body = await r.json();
+  // and an EVM-shaped one with its nonce missing
+  const noNonce = payload("0x01"); delete noNonce.payload.authorization.nonce;
+  const r2 = await fetch(url, { headers: { "payment-signature": b64(noNonce) } });
+  await new Promise((ok) => srv.close(ok));
+  assert.equal(r.status, 400);
+  assert.equal(body.code, "payment_unrecognized");
+  assert.equal(body.charged, false);
+  assert.equal(body.retryable, false);
+  assert.equal(r2.status, 400);
+  assert.equal(reached, 0);
+  assert.equal(record.size(), 0);
+});
