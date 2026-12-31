@@ -20,28 +20,32 @@ Kaspa agent  --pays KAS-->  kaspa-402-outbound (CF worker, collects KAS to the s
 KAS revenue lands in the shared payee `kaspa:qzws2a0l…` — the same wallet the router's rebalancer
 sweeps into the payer float. So corridor #2 income offsets corridor #1's KAS spend.
 
+Paths below are placeholders for the operator's own machine: `<gateway source>` is the gateway's
+source checkout, `<provider env>` the backend's settings file, `<admin token file>` the file holding the
+gateways' admin token, `<kx402>` a kx402 checkout and `<router>` this repository's live checkout.
+
 ## Already done (this box)
 
 - `provider2 /raw/outbound` — live (restart: `systemctl --user restart k402-provider2.service`).
 - Router outbound leg — `.env.mainnet` has `OUTBOUND_KEY` (0xCB3f) + `EVM_RPC_URL=https://mainnet.base.org`.
 - `kaspa-x402-echo` — Base-mainnet test target (`systemctl --user status kaspa-x402-echo`), payTo 0xF2d9.
 - Router→echo mainnet payment leg proven ($0.01 real, on-chain).
-- `~/.config/k402-provider2.env` has `ROUTER_OUTBOUND_SECRET` (= router `ROUTER_SECRET`) + `ROUTER_OUTBOUND_URL`.
+- `<provider env>` has `ROUTER_OUTBOUND_SECRET` (= router `ROUTER_SECRET`) + `ROUTER_OUTBOUND_URL`.
 
 ## 1. Deploy the gateway  (done)
 
 ```bash
-cd ~/kaspa-402-gateway
+cd <gateway source>
 npx wrangler deploy -c wrangler.outbound.jsonc     # needs CLOUDFLARE_API_TOKEN in-shell
 ```
 
 ## 2. Set the two gateway secrets
 
 ```bash
-cd ~/kaspa-402-gateway
-# admin token — must equal ~/.config/kaspa-402-admin.token (used by the price-refresh below)
+cd <gateway source>
+# admin token — must equal the one in <admin token file> (used by the price-refresh below)
 npx wrangler secret put KASPA_X402_ADMIN_TOKEN   -c wrangler.outbound.jsonc
-# backend secret — MUST equal provider2's GATEWAY_SHARED_SECRET (~/.config/k402-provider2.env)
+# backend secret — MUST equal provider2's GATEWAY_SHARED_SECRET (in <provider env>)
 npx wrangler secret put KASPA_X402_BACKEND_SECRET -c wrangler.outbound.jsonc
 ```
 
@@ -49,8 +53,8 @@ npx wrangler secret put KASPA_X402_BACKEND_SECRET -c wrangler.outbound.jsonc
 
 ```bash
 curl -X POST https://kaspa-402-outbound.kaspadev.workers.dev/admin/refresh-price \
-  -H "authorization: Bearer $(cat ~/.config/kaspa-402-admin.token)"
-# for the recurring cron: add "outbound" to the gateway loop in ~/kaspa-402-gateway/refresh-prices.sh
+  -H "authorization: Bearer $(cat <admin token file>)"
+# for the recurring cron: add "outbound" to the gateway loop in `refresh-prices.sh` in <gateway source>
 ```
 
 > The `echo` target used below is offered only while `ECHO_URL` (for example
@@ -69,9 +73,9 @@ curl -s -D - -o /dev/null "https://kaspa-402-outbound.kaspadev.workers.dev/exact
 
 ```bash
 # kx402 pays the gateway in KAS; the chain runs end-to-end and returns the Base echo + a KAS receipt.
-node ~/kx402/src/kx402.mjs pay \
+node <kx402>/src/kx402.mjs pay \
   "https://kaspa-402-outbound.kaspadev.workers.dev/exact?target=echo&msg=hello-from-kaspa" \
-  --json --config-file ~/kx402/.env.mainnet
+  --json --config-file <kx402>/.env.mainnet
 # success = JSON with the echo body ({service:"base-echo", echo:{msg:"hello-from-kaspa"}, paidWith:"USDC on Base"})
 ```
 
@@ -80,7 +84,7 @@ If it hangs or 502s, the usual cause is the `KASPA_X402_BACKEND_SECRET` ≠ prov
 
 ## Swap the echo target for a real Base x402 service
 
-Whitelist it in `~/kaspa-x402-router/src/services.mjs` under `BASE_TARGETS`
+Whitelist it in `src/services.mjs` under `BASE_TARGETS`
 (`{ realsvc: { url: "https://…", usd: 0.05 } }`), restart the router, and call with `?target=realsvc`.
 Keep the gateway `KASPA_X402_PRICE_USD` ≥ the priciest target + margin.
 
@@ -88,7 +92,7 @@ Keep the gateway `KASPA_X402_PRICE_USD` ≥ the priciest target + margin.
 
 | Component        | Where                                             | Restart |
 |------------------|---------------------------------------------------|---------|
-| Router (:8527)   | `~/kaspa-x402-router` / `.env.mainnet`            | `systemctl --user restart kaspa-x402-router` |
+| Router (:8527)   | `<router>` / `.env.mainnet`                       | `systemctl --user restart kaspa-x402-router` |
 | Echo target      | `kaspa-x402-echo` unit (:4403, Base mainnet)      | `systemctl --user restart kaspa-x402-echo` |
 | Backend          | `provider2 /raw/outbound` (:8521)                 | `systemctl --user restart k402-provider2` |
 | Gateway          | `kaspa-402-outbound` CF worker                    | `npx wrangler deploy -c wrangler.outbound.jsonc` |
