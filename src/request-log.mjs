@@ -18,7 +18,7 @@ export const requestLogPath = (env = process.env) => env.REQUEST_LOG || `${env.H
 
 // What is logged under which name; null for paths that are not logged.
 export function routeOf(path, query = {}, services = {}) {
-  if (path === "/openapi.json" || path === "/llms.txt" || path === "/") return path;
+  if (path === "/openapi.json" || path === "/llms.txt" || path === "/" || path === "/status") return path;
   if (path === "/outbound") return "outbound";
   const m = /^\/call(?:\/([^/]+))?\/?$/.exec(path);
   if (!m) return null;

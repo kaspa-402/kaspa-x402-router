@@ -109,7 +109,7 @@ test("openapi: what x402scan asks for", () => {
 
 test("openapi and llms.txt leave out a service without a price", () => {
   const some = { ask: "$0.04" };
-  assert.deepEqual(Object.keys(openapiDocument({ baseUrl: "https://example.org", prices: some, payOn: "Base" }).paths), ["/call/ask", "/", "/health"]);
+  assert.deepEqual(Object.keys(openapiDocument({ baseUrl: "https://example.org", prices: some, payOn: "Base" }).paths), ["/call/ask", "/", "/health", "/status"]);
   const txt = llmsTxt({ baseUrl: "https://example.org", prices: some, payOn: "Base" });
   assert.match(txt, /https:\/\/example\.org\/call\/ask/);
   assert.doesNotMatch(txt, /call\/research/);

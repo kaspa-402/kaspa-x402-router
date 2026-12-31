@@ -12,6 +12,7 @@ test("routes are named by service, never by their input", () => {
   assert.equal(routeOf("/call/whatever-someone-typed", {}, services), "call:(unknown)");
   assert.equal(routeOf("/call", { service: "constructor" }, services), "call:(unknown)");
   assert.equal(routeOf("/openapi.json"), "/openapi.json");
+  assert.equal(routeOf("/status"), "/status");
   assert.equal(routeOf("/outbound", { target: "x" }), "outbound");
 });
 

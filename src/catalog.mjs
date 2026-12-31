@@ -2,6 +2,7 @@
 // what the buyer gets, the parameters, and the shape of the answer. Used for the per-service
 // resources (`/call/<service>`), the bazaar discovery extension, `/openapi.json` and `/llms.txt`.
 // Pure: no network, no environment.
+import { ERROR_SCHEMA, outcomeLines, outcome } from "./outcomes.mjs";
 
 // The example address: a throwaway wallet made for the examples (2026-12-25), nobody's working wallet.
 const KASPA_ADDRESS = "kaspa:qrr43z2283zrrsy5tvfmjka2j6xzggvzn5nrvq89lys5mutpf0kuzf9zufv77";
@@ -172,7 +173,10 @@ export function openapiDocument({ baseUrl, prices, payOn, version = "1.0.0" }) {
         })),
         responses: {
           200: { description: "The service's result and the receipt of the Kaspa payment", content: { "application/json": { schema: RESPONSE_SCHEMA(info) } } },
-          402: { description: "Payment Required" },
+          402: { description: "Payment Required. With a payment that was refused, an error body", content: { "application/json": { schema: { $ref: "#/components/schemas/Error" } } } },
+          409: { description: "This payment was already used by an earlier request (`payment_already_used`); see `charged`. Not served", content: { "application/json": { schema: { $ref: "#/components/schemas/Error" } } } },
+          "4XX": { description: "Refused; see `code` and `charged`", content: { "application/json": { schema: { $ref: "#/components/schemas/Error" } } } },
+          "5XX": { description: "Not available or failed; see `code`, `charged` and `retryAfterSeconds`", content: { "application/json": { schema: { $ref: "#/components/schemas/Error" } } } },
         },
       },
     };
@@ -186,19 +190,38 @@ export function openapiDocument({ baseUrl, prices, payOn, version = "1.0.0" }) {
       "x-guidance": `Each service is one GET: /call/<service> with its parameter in the query, e.g. /call/ask?q=<question> or /call/research?asset=krc20:<TICKER>. An unpaid request answers 402 with the price in USDC on ${payOn}; pay with any x402 v2 client and repeat the request. You are charged only when the service answers. Prices follow the KAS price and are listed at /.`,
     },
     servers: [{ url: baseUrl }],
+    components: { schemas: { Error: ERROR_SCHEMA, Status: STATUS_SCHEMA } },
     paths: {
       ...paths,
       "/": { get: { operationId: "index", summary: "Services, current prices and limits", security: [], responses: { 200: { description: "JSON" } } } },
       "/health": { get: { operationId: "health", summary: "Health check", security: [], responses: { 200: { description: "JSON" } } } },
+      "/status": { get: { operationId: "status", summary: "Whether each service is taking calls now, and its typical latency. Free; cached for 30 s", security: [],
+        responses: { 200: { description: "JSON", content: { "application/json": { schema: { $ref: "#/components/schemas/Status" } } } } } } },
     },
   };
 }
+
+// The body of /status (server.mjs statusBody).
+export const STATUS_SCHEMA = {
+  type: "object",
+  properties: {
+    now: { type: "string", format: "date-time", description: "When this answer was made (it is cached for up to 30 s)" },
+    quoting: { type: "boolean", description: "Whether the router has a usable KAS-USD rate; without one nothing is sold" },
+    services: { type: "object", additionalProperties: { type: "object", properties: {
+      ready: { type: ["boolean", "null"], description: "Whether the service would be offered for payment now; null when its gateway has not been checked recently" },
+      reason: { type: "string", description: "Why it is not ready" },
+      typicalLatencyMs: { type: ["integer", "null"], description: "Median time to answer over the operator's recent paid calls; null without enough of them" },
+      checkedAt: { type: ["string", "null"], format: "date-time", description: "When the service's gateway was last asked whether it is offering" },
+    } } },
+  },
+};
 
 // What bare /call answers (410 Gone): where each service lives now.
 export function goneAnswer(baseUrl) {
   return {
     ok: false,
     error: "this resource is gone: each service has its own address — you were not charged",
+    ...outcome("gone"),
     services: Object.fromEntries(Object.entries(SERVICE_INFO).map(([id, info]) => [id, { url: `${baseUrl}/call/${id}`, title: info.title }])),
     see: `${baseUrl}/openapi.json`,
   };
@@ -220,6 +243,9 @@ export function llmsTxt({ baseUrl, prices, payOn }) {
     const q = Object.entries(info.params).map(([name, p]) => `${name}=<${p.description}>`).join("&");
     lines.push(`- [${info.title}](${baseUrl}/call/${id}): ${info.description} Price now: ${prices[id]}. \`GET ${baseUrl}/call/${id}?${q}\``);
   }
-  lines.push("", "## Machine-readable", "", `- [OpenAPI](${baseUrl}/openapi.json)`, `- [Prices and limits](${baseUrl}/)`, "");
+  lines.push("", "## When a call is refused or fails", "",
+    "Every refusal and failure answers JSON with `code`, `charged` (true, false or \"unknown\"), `retryable` and `retryAfterSeconds`, beside the words in `error`. `charged` is false only when certain.", "",
+    "| code | charged | retryable | retry after (s) | meaning |", "|---|---|---|---|---|", ...outcomeLines());
+  lines.push("", "## Machine-readable", "", `- [OpenAPI](${baseUrl}/openapi.json)`, `- [Prices and limits](${baseUrl}/)`, `- [Status: which services are taking calls now](${baseUrl}/status)`, "");
   return lines.join("\n");
 }

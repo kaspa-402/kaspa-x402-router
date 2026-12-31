@@ -1,0 +1,194 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync, statSync, existsSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import express from "express";
+import { authorizationOf, authorizationOfHeader, createPaymentRecord, recordSettlements, PRUNE_MARGIN_S } from "../src/payment-record.mjs";
+import { explainRefusedPayments, SETTLEMENT_FAILED_WORDS } from "../src/refused-payment.mjs";
+
+const b64 = (o) => Buffer.from(JSON.stringify(o)).toString("base64");
+const PAYER = "0x00000000000000000000000000000000000000Aa";
+const USDC = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
+const payload = (nonce = "0x01", validBefore = 2_000_000_000) => ({
+  x402Version: 2, resource: { url: "https://router.example/call/ask" }, accepted: { scheme: "exact", network: "eip155:8453", asset: USDC },
+  payload: { signature: "0xsig", authorization: { from: PAYER, to: "0xto", value: "10000", validAfter: "0", validBefore: String(validBefore), nonce } },
+});
+const dir = () => mkdtempSync(join(tmpdir(), "payrec-"));
+
+test("an authorization is keyed by network, asset, payer and nonce, and the key holds no address", () => {
+  const a = authorizationOf(payload("0xAB"));
+  assert.match(a.key, /^[0-9a-f]{64}$/);
+  assert.equal(a.key, authorizationOf({ ...payload("0xab"), payload: { authorization: { ...payload().payload.authorization, from: PAYER.toLowerCase(), nonce: "0xab" } } }).key);
+  assert.notEqual(a.key, authorizationOf(payload("0xac")).key);
+  assert.notEqual(a.key, authorizationOf({ ...payload("0xab"), accepted: { network: "eip155:137", asset: USDC } }).key);
+  assert.equal(authorizationOfHeader({ "payment-signature": b64(payload("0xab")) }).key, a.key);
+  assert.equal(authorizationOf({ accepted: { network: "eip155:8453" }, payload: {} }), null);
+  assert.equal(authorizationOfHeader({ "payment-signature": "not json" }), null);
+});
+
+test("the record survives a restart, holds no address, and is pruned after expiry plus the margin", () => {
+  const d = dir(); const file = join(d, "rec.json");
+  let t = 1_000_000;
+  const now = () => t;
+  const r = createPaymentRecord({ file, now });
+  const a = authorizationOf(payload("0x01", t + 600));
+  const b = authorizationOf(payload("0x02", t + 600));
+  r.settling(a); r.settled(a); r.settling(b);
+  const text = readFileSync(file, "utf8");
+  assert.ok(!text.toLowerCase().includes(PAYER.slice(2).toLowerCase()), "no payer in the record");
+  assert.ok(!text.includes("0x01\""), "no nonce in the record");
+  assert.equal(statSync(file).mode & 0o777, 0o600);
+  const again = createPaymentRecord({ file, now });
+  assert.equal(again.stateOf(a.key), "settled");
+  assert.equal(again.stateOf(b.key), "settling", "a settlement cut by a restart stays unknown");
+  t += 600 + PRUNE_MARGIN_S + 1;
+  assert.equal(again.prune(), 2);
+  assert.equal(createPaymentRecord({ file, now }).size(), 0);
+});
+
+test("a claim is in memory only, one request at a time, and ends with its request", () => {
+  const r = createPaymentRecord();
+  const a = authorizationOf(payload());
+  const token = r.claim(a);
+  assert.ok(token);
+  assert.equal(r.claim(a), null);
+  assert.equal(r.stateOf(a.key), "in_handler");
+  r.release(a, 999); // another request's release does not end it
+  assert.equal(r.stateOf(a.key), "in_handler");
+  r.release(a, token);
+  assert.equal(r.stateOf(a.key), null);
+});
+
+test("a failed settlement goes on the private list, with payer and nonce, mode 0600", () => {
+  const d = dir(); const failedList = join(d, "failed.jsonl");
+  const r = createPaymentRecord({ file: join(d, "rec.json"), failedList, now: () => 5 });
+  r.failed(authorizationOf(payload("0x09")), { reason: "boom" });
+  const line = JSON.parse(readFileSync(failedList, "utf8").trim());
+  assert.deepEqual(line, { ts: 5, network: "eip155:8453", asset: USDC.toLowerCase(), payer: PAYER.toLowerCase(), nonce: "0x09", validBefore: 2_000_000_000, resource: "https://router.example/call/ask", reason: "boom" });
+  assert.equal(statSync(failedList).mode & 0o777, 0o600);
+  assert.equal(r.stateOf(authorizationOf(payload("0x09")).key), "failed");
+});
+
+// A stand-in for the x402 resource server and its express middleware: verification by a facilitator that refuses an
+// authorization already used on chain, the paid handler, then the settlement with the server's hooks around it.
+function fakeX402({ chainUsed, settleMs = 0, settleFails = false }) {
+  const hooks = { before: [], after: [], failure: [] };
+  const server = { onBeforeSettle: (h) => hooks.before.push(h), onAfterSettle: (h) => hooks.after.push(h), onSettleFailure: (h) => hooks.failure.push(h) };
+  const gate = (handlerMs) => async (req, res) => {
+    const p = JSON.parse(Buffer.from(req.get("payment-signature"), "base64").toString());
+    const n = p.payload.authorization.nonce;
+    if (chainUsed.has(n)) {
+      res.set("payment-required", b64({ x402Version: 2, error: "invalid_exact_evm_payload_authorization_nonce", accepts: [] }));
+      return res.status(402).json({});
+    }
+    await new Promise((ok) => setTimeout(ok, handlerMs));
+    res.locals.answered = true; // as the paid handler marks it (server.mjs)
+    for (const h of hooks.before) await h({ paymentPayload: p });
+    await new Promise((ok) => setTimeout(ok, settleMs));
+    if (settleFails) {
+      for (const h of hooks.failure) await h({ paymentPayload: p, error: new Error("facilitator settle failed") });
+      return res.status(402).json({});
+    }
+    chainUsed.add(n);
+    for (const h of hooks.after) await h({ paymentPayload: p, result: { success: true, transaction: "0xtx" } });
+    res.json({ ok: true });
+  };
+  return { server, gate };
+}
+
+async function serve(record, x402, handlerMs) {
+  const app = express();
+  recordSettlements(x402.server, record, { log: () => {} });
+  app.use(explainRefusedPayments({ record, log: () => {} }));
+  app.get("/call/ask", x402.gate(handlerMs));
+  const srv = await new Promise((ok) => { const s = app.listen(0, "127.0.0.1", () => ok(s)); });
+  const url = `http://127.0.0.1:${srv.address().port}/call/ask`;
+  const call = (p) => fetch(url, { headers: { "payment-signature": b64(p) } }).then(async (r) => ({ status: r.status, body: await r.json() }));
+  return { call, close: () => new Promise((ok) => srv.close(ok)) };
+}
+
+test("29 December: the same payment sent twice, one second apart — the first is charged, the second is told so", async () => {
+  const d = dir(); const file = join(d, "rec.json");
+  const chainUsed = new Set();
+  const record = createPaymentRecord({ file });
+  const s = await serve(record, fakeX402({ chainUsed }), 200);
+  const p = payload("0x29");
+  const first = await s.call(p);
+  await new Promise((ok) => setTimeout(ok, 1000));
+  const second = await s.call(p);
+  await s.close();
+  assert.equal(first.status, 200);
+  assert.equal(second.status, 409);
+  assert.equal(second.body.code, "payment_already_used");
+  assert.equal(second.body.charged, true);
+  assert.equal(second.body.retryable, false);
+  assert.match(second.body.error, /the earlier request with this payment was charged/);
+
+  // after a restart the record still answers, without asking the facilitator
+  const restarted = createPaymentRecord({ file });
+  const s2 = await serve(restarted, fakeX402({ chainUsed: new Set() }), 0);
+  const third = await s2.call(p);
+  await s2.close();
+  assert.equal(third.status, 409);
+  assert.equal(third.body.code, "payment_already_used");
+  assert.equal(third.body.charged, true);
+});
+
+test("the same payment again while the first request is still in progress: charged unknown, and the service is not paid twice", async () => {
+  const chainUsed = new Set();
+  const record = createPaymentRecord();
+  let handled = 0;
+  const x402 = fakeX402({ chainUsed });
+  const gate = x402.gate(1500);
+  x402.gate = (ms) => async (req, res) => { handled++; return gate(req, res); };
+  const s = await serve(record, x402, 1500);
+  const p = payload("0x30");
+  const firstP = s.call(p);
+  await new Promise((ok) => setTimeout(ok, 1000));
+  const second = await s.call(p);
+  const first = await firstP;
+  await s.close();
+  assert.equal(first.status, 200);
+  assert.equal(second.status, 409);
+  assert.equal(second.body.code, "payment_already_used");
+  assert.equal(second.body.charged, "unknown");
+  assert.match(second.body.error, /still being completed/);
+  assert.equal(handled, 1, "the second request never reached the paid handler");
+  assert.equal(record.stateOf(authorizationOf(p).key), "settled");
+});
+
+test("a refused payment the router never took speaks for this request only; a released claim lets it be tried again", async () => {
+  const chainUsed = new Set(["0x31"]); // used elsewhere, not through this router
+  const record = createPaymentRecord();
+  const s = await serve(record, fakeX402({ chainUsed }), 0);
+  const r1 = await s.call(payload("0x31"));
+  const r2 = await s.call(payload("0x31"));
+  await s.close();
+  for (const r of [r1, r2]) {
+    assert.equal(r.status, 402);
+    assert.equal(r.body.code, "payment_refused");
+    assert.equal(r.body.charged, false);
+    assert.match(r.body.error, /speaks for this request only/);
+  }
+  assert.equal(record.stateOf(authorizationOf(payload("0x31")).key), null);
+});
+
+test("a settlement that fails: the wording, the private list, and the same payment again is charged unknown", async () => {
+  const d = dir(); const failedList = join(d, "failed.jsonl");
+  const record = createPaymentRecord({ file: join(d, "rec.json"), failedList });
+  const s = await serve(record, fakeX402({ chainUsed: new Set(), settleFails: true }), 0);
+  const p = payload("0x32");
+  const first = await s.call(p);
+  const second = await s.call(p);
+  await s.close();
+  assert.equal(first.status, 402);
+  assert.equal(first.body.code, "settlement_failed");
+  assert.equal(first.body.charged, "unknown");
+  assert.equal(first.body.error, SETTLEMENT_FAILED_WORDS);
+  assert.doesNotMatch(JSON.stringify(first.body), /refund/i);
+  assert.equal(second.status, 409);
+  assert.equal(second.body.charged, "unknown");
+  assert.ok(existsSync(failedList));
+  assert.equal(JSON.parse(readFileSync(failedList, "utf8").trim()).nonce, "0x32");
+});
