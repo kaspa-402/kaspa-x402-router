@@ -58,7 +58,7 @@ npm install
 #   KX402=/path/to/kx402/src/kx402.mjs   KX402_CONFIG=/path/to/.env.mainnet
 
 npm start        # router on :4402
-npm test         # pricing, limits, alerts, accepted networks, rebalance plan, catalog, request log (no network)
+npm test         # pricing, limits, alerts, accepted networks, rebalance plan, catalog, request log (no network; runs with a throwaway HOME, so nothing under ~/.k402 is touched)
 
 # buyer (needs Base Sepolia USDC + a wallet key):
 node src/buyer.mjs "http://localhost:4402/call/exposure?address=kaspa:..."

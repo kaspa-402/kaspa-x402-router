@@ -7,7 +7,7 @@
   "scripts": {
     "start": "node src/server.mjs",
     "buyer": "node src/buyer.mjs",
-    "test": "node --test"
+    "test": "HOME=\"$(mktemp -d)\" node --test"
   },
   "license": "MIT",
   "dependencies": {
