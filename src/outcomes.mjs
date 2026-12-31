@@ -37,6 +37,8 @@ export const OUTCOMES = {
     meaning: "This resource is gone; each service has its own address (see `services`). No payment is asked or taken." },
   payment_refused: { charged: false, retryable: false, retryAfterSeconds: null,
     meaning: "The payment facilitator refused the payment at verification (see `reason`). This request did not charge you; it speaks for this request only, not for any other request made with the same payment. A new, valid payment may succeed." },
+  payment_unrecognized: { charged: false, retryable: false, retryAfterSeconds: null,
+    meaning: "The payment carries no authorization this router can recognize (a network, payer and nonce it keys payments by), so it could not be kept from being used twice; it was refused before the service ran. No payment is taken." },
   payment_already_used: { charged: true, retryable: false, retryAfterSeconds: null,
     meaning: "This payment was already used by an earlier request to this router, and that earlier request was charged; this one was not served. `charged` is \"unknown\" while that earlier request is still being completed, or when its settlement did not confirm. Sign a new payment to call again." },
   facilitator_unavailable: { charged: false, retryable: true, retryAfterSeconds: 60,
