@@ -174,7 +174,8 @@ export function openapiDocument({ baseUrl, prices, payOn, version = "1.0.0" }) {
         responses: {
           200: { description: "The service's result and the receipt of the Kaspa payment", content: { "application/json": { schema: RESPONSE_SCHEMA(info) } } },
           402: { description: "Payment Required. With a payment that was refused, an error body", content: { "application/json": { schema: { $ref: "#/components/schemas/Error" } } } },
-          "4XX": { description: "Refused; see `code`. No payment is taken", content: { "application/json": { schema: { $ref: "#/components/schemas/Error" } } } },
+          409: { description: "This payment was already used by an earlier request (`payment_already_used`); see `charged`. Not served", content: { "application/json": { schema: { $ref: "#/components/schemas/Error" } } } },
+          "4XX": { description: "Refused; see `code` and `charged`", content: { "application/json": { schema: { $ref: "#/components/schemas/Error" } } } },
           "5XX": { description: "Not available or failed; see `code`, `charged` and `retryAfterSeconds`", content: { "application/json": { schema: { $ref: "#/components/schemas/Error" } } } },
         },
       },
