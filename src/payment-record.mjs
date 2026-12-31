@@ -19,7 +19,7 @@
 // it to see whether each authorization was used anyway. That file stays on the operator's machine; nothing in it is
 // logged or answered. Entries leave it PRUNE_MARGIN_S after their authorization expires.
 import { createHash } from "node:crypto";
-import { openSync, writeSync, fsyncSync, closeSync, renameSync, readFileSync, mkdirSync, chmodSync } from "node:fs";
+import { openSync, writeSync, readSync, fstatSync, fsyncSync, closeSync, renameSync, readFileSync, mkdirSync, chmodSync } from "node:fs";
 import { dirname } from "node:path";
 
 export const PRUNE_MARGIN_S = 24 * 3600;
@@ -59,37 +59,55 @@ function writeAtomic(file, text) {
 }
 
 // The private list: one JSON line per settlement whose outcome is not known. Only this process writes it, and every
-// write is synchronous, so a rewrite never races an append.
+// write is synchronous, so a rewrite never races an append. A line that does not parse (say, half written when the
+// process died mid-append) is skipped when reading and kept, as it was, on every rewrite: one bad line never hides or
+// removes the others. Only a missing file reads as empty; any other read error is thrown.
 function privateList(path, now) {
   const id = (e) => `${e.network}|${e.payer}|${e.nonce}`;
-  const read = () => { try { return readFileSync(path, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)); } catch { return []; } };
-  const write = (lines) => { writeAtomic(path, lines.map((l) => JSON.stringify(l) + "\n").join("")); try { chmodSync(path, 0o600); } catch { /* made 0600 */ } };
+  const rows = () => {
+    let text;
+    try { text = readFileSync(path, "utf8"); } catch (e) { if (e.code === "ENOENT") return []; throw e; }
+    return text.split("\n").filter((raw) => raw.trim() !== "").map((raw) => {
+      try { const v = JSON.parse(raw); return { raw, v: v && typeof v === "object" && !Array.isArray(v) ? v : null }; } catch { return { raw, v: null }; }
+    });
+  };
+  const row = (v) => ({ raw: JSON.stringify(v), v });
+  const write = (rs) => { writeAtomic(path, rs.map((r) => r.raw + "\n").join("")); try { chmodSync(path, 0o600); } catch { /* made 0600 */ } };
+  const other = (auth) => (r) => !r.v || id(r.v) !== id(auth);   // bad lines always stay
   const line = (auth, state, extra = {}) => ({ state, ts: now(), network: auth.network, asset: auth.asset, payer: auth.payer,
     nonce: auth.nonce, validBefore: auth.validBefore, resource: auth.resource, ...extra });
   return {
-    // Appended and fsync'd before the settlement is asked: a crash after this leaves it for the on-chain check.
+    // Appended and fsync'd before the settlement is asked: a crash after this leaves it for the on-chain check. If the
+    // file ends in an unfinished line, a newline goes first, so the new line starts clean.
     settling(auth) {
       mkdirSync(dirname(path), { recursive: true });
-      const fd = openSync(path, "a", 0o600);
-      try { writeSync(fd, JSON.stringify(line(auth, "settling")) + "\n"); fsyncSync(fd); } finally { closeSync(fd); }
+      const fd = openSync(path, "a+", 0o600);
+      try {
+        const size = fstatSync(fd).size;
+        let lead = "";
+        if (size > 0) { const b = Buffer.alloc(1); readSync(fd, b, 0, 1, size - 1); if (b[0] !== 0x0a) lead = "\n"; }
+        writeSync(fd, lead + JSON.stringify(line(auth, "settling")) + "\n");
+        fsyncSync(fd);
+      } finally { closeSync(fd); }
       try { chmodSync(path, 0o600); } catch { /* made 0600 */ }
     },
     // Confirmed: nothing left to check, so it leaves the list.
     settled(auth) {
-      const lines = read();
-      const left = lines.filter((l) => id(l) !== id(auth));
-      if (left.length !== lines.length) write(left);
+      const rs = rows();
+      const left = rs.filter(other(auth));
+      if (left.length !== rs.length) write(left);
     },
     // Not confirmed: its "settling" line becomes one "failed" line.
-    failed(auth, reason) { write([...read().filter((l) => id(l) !== id(auth)), line(auth, "failed", { reason })]); },
+    failed(auth, reason) { write([...rows().filter(other(auth)), row(line(auth, "failed", { reason }))]); },
     prune(margin, maxKeep) {
       const t = now();
-      const lines = read();
-      const left = lines.filter((l) => (l.validBefore ?? (l.ts + maxKeep)) + margin >= t);
-      if (left.length !== lines.length) write(left);
-      return lines.length - left.length;
+      const rs = rows();
+      const left = rs.filter((r) => !r.v || (r.v.validBefore ?? (r.v.ts + maxKeep)) + margin >= t);
+      if (left.length !== rs.length) write(left);
+      return rs.length - left.length;
     },
-    read,
+    read: () => rows().filter((r) => r.v).map((r) => r.v),
+    unreadable: () => rows().filter((r) => !r.v).length,
   };
 }
 
