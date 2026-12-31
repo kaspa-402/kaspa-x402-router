@@ -11,7 +11,7 @@ const b64 = (o) => Buffer.from(JSON.stringify(o)).toString("base64");
 const PAYER = "0x00000000000000000000000000000000000000Aa";
 const USDC = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
 const payload = (nonce = "0x01", validBefore = 2_000_000_000) => ({
-  x402Version: 2, accepted: { scheme: "exact", network: "eip155:8453", asset: USDC },
+  x402Version: 2, resource: { url: "https://router.example/call/ask" }, accepted: { scheme: "exact", network: "eip155:8453", asset: USDC },
   payload: { signature: "0xsig", authorization: { from: PAYER, to: "0xto", value: "10000", validAfter: "0", validBefore: String(validBefore), nonce } },
 });
 const dir = () => mkdtempSync(join(tmpdir(), "payrec-"));
@@ -65,7 +65,7 @@ test("a failed settlement goes on the private list, with payer and nonce, mode 0
   const r = createPaymentRecord({ file: join(d, "rec.json"), failedList, now: () => 5 });
   r.failed(authorizationOf(payload("0x09")), { reason: "boom" });
   const line = JSON.parse(readFileSync(failedList, "utf8").trim());
-  assert.deepEqual(line, { ts: 5, network: "eip155:8453", asset: USDC.toLowerCase(), payer: PAYER.toLowerCase(), nonce: "0x09", validBefore: 2_000_000_000, reason: "boom" });
+  assert.deepEqual(line, { ts: 5, network: "eip155:8453", asset: USDC.toLowerCase(), payer: PAYER.toLowerCase(), nonce: "0x09", validBefore: 2_000_000_000, resource: "https://router.example/call/ask", reason: "boom" });
   assert.equal(statSync(failedList).mode & 0o777, 0o600);
   assert.equal(r.stateOf(authorizationOf(payload("0x09")).key), "failed");
 });

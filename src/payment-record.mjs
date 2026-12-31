@@ -36,6 +36,7 @@ export function authorizationOf(p) {
   return {
     key: createHash("sha256").update([network, asset, payer, n].join("|")).digest("hex"),
     network, asset, payer, nonce: n, validBefore: Number.isFinite(validBefore) ? validBefore : null,
+    resource: typeof p?.resource?.url === "string" ? p.resource.url : null,
   };
 }
 
@@ -103,7 +104,7 @@ export function createPaymentRecord({ file = null, failedList = null, now = () =
       if (failedList) {
         mkdirSync(dirname(failedList), { recursive: true });
         appendFileSync(failedList, JSON.stringify({ ts: now(), network: auth.network, asset: auth.asset, payer: auth.payer,
-          nonce: auth.nonce, validBefore: auth.validBefore, reason }) + "\n", { mode: 0o600 });
+          nonce: auth.nonce, validBefore: auth.validBefore, resource: auth.resource, reason }) + "\n", { mode: 0o600 });
         try { chmodSync(failedList, 0o600); } catch { /* best effort: the file was made 0600 */ }
       }
     },
